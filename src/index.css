@@ -752,3 +752,1006 @@ h1, h2, h3, h4, h5, h6 {
   }
 }
 
+/* ==========================================================================
+   ACCESSIBILITY & SMOOTH INTERACTION SUITE
+   ========================================================================== */
+
+/* Screen Reader Only Utility */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border-width: 0;
+}
+
+/* Skip to Content Accessible Link */
+.skip-link {
+  position: absolute;
+  top: -60px;
+  left: 1rem;
+  background: var(--primary);
+  color: var(--bg-darker);
+  padding: 0.75rem 1.25rem;
+  font-weight: 700;
+  font-size: 0.95rem;
+  border-radius: 8px;
+  z-index: 999999;
+  text-decoration: none;
+  box-shadow: 0 8px 24px rgba(0,0,0,0.5);
+  transition: top 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.skip-link:focus {
+  top: 1rem;
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+}
+
+/* High Visibility Keyboard Focus Rings */
+:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 3px;
+  border-radius: 6px;
+}
+
+button:focus-visible, 
+a:focus-visible, 
+input:focus-visible, 
+select:focus-visible, 
+textarea:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 3px;
+}
+
+/* Touch Target Minimum Sizing (44px) */
+.touch-target,
+.btn,
+.category-pill,
+.dietary-chip,
+.input-field,
+.btn-icon {
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Micro-interaction Springy Button Feedback */
+.btn:active,
+.btn-icon:active,
+.category-pill:active,
+.dietary-chip:active {
+  transform: scale(0.96);
+  transition: transform 0.08s ease;
+}
+
+/* Accessible Font Scaling */
+html[data-font-size="large"] {
+  font-size: 112.5%; /* 18px base */
+}
+
+html[data-font-size="xl"] {
+  font-size: 125%; /* 20px base */
+}
+
+/* High Contrast Accessibility Mode */
+html[data-contrast="high"] {
+  --text-main: #ffffff !important;
+  --text-muted: #e4e4e7 !important;
+  --text-dim: #d4d4d8 !important;
+  --bg-darker: #000000 !important;
+  --bg-dark: #09090b !important;
+  --bg-card: #000000 !important;
+  --bg-card-hover: #18181b !important;
+  --glass-border: #ffffff !important;
+  --glass-border-hover: #ffffff !important;
+  --primary: #ffffff !important;
+  --accent: #38bdf8 !important;
+  --success: #4ade80 !important;
+  --warning: #facc15 !important;
+  --danger: #f87171 !important;
+}
+
+html[data-contrast="high"] .glass,
+html[data-contrast="high"] .glass-panel {
+  border: 2px solid #ffffff !important;
+  box-shadow: none !important;
+}
+
+html[data-contrast="high"] .btn {
+  border: 2px solid #ffffff !important;
+}
+
+/* Reduced Motion Mode */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+html[data-reduced-motion="true"] *,
+html[data-reduced-motion="true"] *::before,
+html[data-reduced-motion="true"] *::after {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important;
+  scroll-behavior: auto !important;
+}
+
+/* Keyboard Shortcut KBD Badges */
+.kbd-shortcut {
+  display: inline-block;
+  padding: 0.15rem 0.45rem;
+  font-size: 0.75rem;
+  font-family: monospace;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid var(--glass-border);
+  border-radius: 6px;
+  color: var(--text-muted);
+  box-shadow: 0 2px 0 rgba(0,0,0,0.4);
+}
+
+/* Slide-Over Drawer for Mobile Cart & Accessible Dialogs */
+.drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.65);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  z-index: 1000;
+  display: flex;
+  justify-content: flex-end;
+  animation: fadeIn 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.drawer-panel {
+  width: 100%;
+  max-width: 480px;
+  height: 100%;
+  background: var(--bg-dark);
+  border-left: 1px solid var(--glass-border-hover);
+  display: flex;
+  flex-direction: column;
+  padding: 1.5rem;
+  overflow-y: auto;
+  box-shadow: -10px 0 40px rgba(0,0,0,0.8);
+  animation: slideInRight 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes slideInRight {
+  from { transform: translateX(100%); }
+  to { transform: translateX(0); }
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* Instruction Preset Buttons */
+.preset-instruction-btn {
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid var(--glass-border);
+  color: var(--text-main);
+  padding: 0.45rem 0.8rem;
+  border-radius: 9999px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.preset-instruction-btn:hover {
+  background: var(--primary-glow);
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
+.preset-instruction-btn.active {
+  background: var(--primary);
+  color: var(--bg-darker);
+  border-color: var(--primary);
+}
+
+/* Allergen & Dietary Tag Styles */
+.allergen-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.25rem 0.55rem;
+  border-radius: 6px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.allergen-tag-gf {
+  background: rgba(234, 179, 8, 0.15);
+  color: var(--warning);
+  border: 1px solid rgba(234, 179, 8, 0.3);
+}
+
+.allergen-tag-vegan {
+  background: rgba(34, 197, 94, 0.15);
+  color: var(--success);
+  border: 1px solid rgba(34, 197, 94, 0.3);
+}
+
+/* Call Waiter Floating Button */
+.call-waiter-btn {
+  position: fixed;
+  bottom: 5.5rem;
+  right: 1.5rem;
+  z-index: 850;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.75rem 1.25rem;
+  border-radius: 9999px;
+  background: linear-gradient(135deg, var(--accent), var(--primary));
+  color: var(--bg-darker);
+  font-weight: 700;
+  font-size: 0.9rem;
+  border: none;
+  box-shadow: 0 8px 25px rgba(0,0,0,0.5);
+  cursor: pointer;
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.call-waiter-btn:hover {
+  transform: translateY(-3px) scale(1.03);
+  box-shadow: 0 12px 30px var(--primary-glow);
+}
+
+/* Service Request Pulse Notification */
+@keyframes bellRing {
+  0%, 100% { transform: rotate(0deg); }
+  20%, 60% { transform: rotate(15deg); }
+  40%, 80% { transform: rotate(-15deg); }
+}
+
+.animate-bell-ring {
+  animation: bellRing 1.5s infinite ease-in-out;
+  transform-origin: top center;
+  display: inline-block;
+}
+
+/* Responsive Table Wrappers & Cards */
+.responsive-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* ============================================================
+   MODERN LUXURY DINING APP - FOOD CARD & MENU SYSTEM
+   ============================================================ */
+
+/* Veg / Non-Veg Indicator Emblem */
+.veg-symbol {
+  width: 15px;
+  height: 15px;
+  border-radius: 3px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: rgba(0, 0, 0, 0.4);
+}
+
+.veg-symbol.veg {
+  border: 1.5px solid #22c55e;
+}
+.veg-symbol.veg .veg-symbol-dot {
+  width: 6.5px;
+  height: 6.5px;
+  background-color: #22c55e;
+  border-radius: 50%;
+}
+
+.veg-symbol.non-veg {
+  border: 1.5px solid #ef4444;
+}
+.veg-symbol.non-veg .veg-symbol-dot {
+  width: 0;
+  height: 0;
+  border-left: 3.5px solid transparent;
+  border-right: 3.5px solid transparent;
+  border-bottom: 6.5px solid #ef4444;
+  border-radius: 1px;
+}
+
+/* Modern Luxury Food Item Card */
+.modern-food-item-card {
+  display: flex;
+  justify-content: space-between;
+  align-items: stretch;
+  padding: 1.15rem;
+  border-radius: var(--radius-lg);
+  gap: 1rem;
+  position: relative;
+  transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+}
+
+.modern-food-item-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.4);
+}
+
+.food-item-info {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.food-item-header {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin-bottom: 0.35rem;
+  flex-wrap: wrap;
+}
+
+.dietary-mini-chip {
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 0.15rem 0.45rem;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-muted);
+}
+
+.food-prep-pill {
+  font-size: 0.68rem;
+  color: var(--text-dim);
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: auto;
+}
+
+.food-title-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.food-item-title {
+  font-size: 1.08rem;
+  font-weight: 700;
+  margin: 0 0 0.25rem 0;
+  line-height: 1.25;
+  color: var(--text-main);
+}
+
+.btn-info-icon {
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 0.2rem;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.food-item-price {
+  font-size: 1.15rem;
+  font-weight: 800;
+  margin-bottom: 0.35rem;
+}
+
+.food-item-desc {
+  font-size: 0.8rem;
+  line-height: 1.35;
+  color: var(--text-muted);
+  margin: 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* Right Media Wrap */
+.food-item-media-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  width: 115px;
+  flex-shrink: 0;
+}
+
+.food-item-img-box {
+  width: 110px;
+  height: 95px;
+  border-radius: 14px;
+  overflow: hidden;
+  position: relative;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4);
+  background: rgba(0, 0, 0, 0.3);
+}
+
+.food-item-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 0.35s ease;
+}
+
+.modern-food-item-card:hover .food-item-img {
+  transform: scale(1.06);
+}
+
+.sold-out-overlay {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.75);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--danger);
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+
+.food-item-action-box {
+  margin-top: -14px;
+  position: relative;
+  z-index: 5;
+  width: 92px;
+}
+
+.btn-add-food {
+  width: 100%;
+  min-height: 32px;
+  height: 32px;
+  background: var(--primary);
+  color: var(--bg-darker);
+  font-weight: 800;
+  font-size: 0.82rem;
+  border-radius: 10px;
+  border: 1px solid var(--glass-border-hover);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3rem;
+  cursor: pointer;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+  transition: transform 0.15s ease, background 0.15s ease;
+}
+
+.btn-add-food:active {
+  transform: scale(0.94);
+}
+
+.food-stepper-box {
+  width: 100%;
+  height: 32px;
+  background: var(--primary);
+  color: var(--bg-darker);
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 0.3rem;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+}
+
+.stepper-btn {
+  background: none;
+  border: none;
+  color: var(--bg-darker);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.3rem;
+}
+
+.stepper-qty {
+  font-weight: 800;
+  font-size: 0.88rem;
+  color: var(--bg-darker);
+}
+
+/* Container for all food items */
+.food-items-container {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+@media (min-width: 900px) {
+  .food-items-container {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 1.25rem;
+  }
+}
+
+.mobile-only-order-banner {
+  display: none;
+}
+
+/* Extra Small Screens & Mobile Optimizations */
+@media (max-width: 640px) {
+  .main-navbar {
+    padding: 0.25rem 0.5rem !important;
+    top: 0.25rem !important;
+  }
+  
+  .main-navbar .glass {
+    padding: 0.45rem 0.75rem !important;
+    gap: 0.4rem !important;
+  }
+
+  .navbar-clock {
+    display: none !important;
+  }
+
+  .customer-dining-badge {
+    padding: 0.35rem 0.55rem !important;
+    font-size: 0.75rem !important;
+  }
+
+  .customer-dining-badge span {
+    display: none !important;
+  }
+
+  .brand-logo-icon {
+    padding: 0.3rem !important;
+    border-radius: 8px !important;
+  }
+
+  .user-header-glass {
+    padding: 0.75rem 0.9rem !important;
+    gap: 0.5rem !important;
+    margin-bottom: 0.85rem !important;
+    border-radius: 14px !important;
+  }
+
+  .user-search-filter-wrap {
+    padding: 0.65rem 0.75rem !important;
+    gap: 0.5rem !important;
+    margin-bottom: 0.85rem !important;
+    border-radius: 14px !important;
+  }
+
+  .user-search-input-box {
+    width: 100% !important;
+    min-width: 100% !important;
+    flex: unset !important;
+  }
+
+  .dietary-chips-group {
+    width: 100%;
+    display: flex;
+    gap: 0.35rem;
+    overflow-x: auto;
+    padding-bottom: 0.2rem;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .dietary-chips-group::-webkit-scrollbar {
+    display: none;
+  }
+
+  .dietary-chip {
+    white-space: nowrap;
+    padding: 0.35rem 0.65rem !important;
+    font-size: 0.72rem !important;
+    min-height: 34px !important;
+  }
+
+  .category-filter-bar {
+    gap: 0.4rem !important;
+    margin-bottom: 0.85rem !important;
+    overflow-x: auto;
+    padding-bottom: 0.25rem;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .category-pill {
+    padding: 0.4rem 0.75rem !important;
+    font-size: 0.78rem !important;
+    min-height: 36px !important;
+  }
+
+  .mobile-only-order-banner {
+    display: flex !important;
+  }
+
+  .food-items-container {
+    gap: 0.75rem !important;
+  }
+
+  .modern-food-item-card {
+    padding: 0.85rem !important;
+    gap: 0.75rem !important;
+    border-radius: 14px !important;
+  }
+
+  .food-item-title {
+    font-size: 0.96rem !important;
+  }
+
+  .food-item-price {
+    font-size: 1.05rem !important;
+    margin-bottom: 0.25rem !important;
+  }
+
+  .food-item-desc {
+    font-size: 0.75rem !important;
+    line-height: 1.3 !important;
+    -webkit-line-clamp: 2 !important;
+  }
+
+  .food-item-img-box {
+    width: 90px !important;
+    height: 90px !important;
+    border-radius: 12px !important;
+  }
+
+  .food-item-media-wrap {
+    width: 90px !important;
+  }
+
+  .food-item-action-box {
+    width: 80px !important;
+    margin-top: -14px !important;
+  }
+
+  .btn-add-food {
+    height: 30px !important;
+    min-height: 30px !important;
+    font-size: 0.78rem !important;
+    border-radius: 8px !important;
+  }
+
+  .food-stepper-box {
+    height: 30px !important;
+    min-height: 30px !important;
+    border-radius: 8px !important;
+  }
+
+  .call-waiter-btn {
+    bottom: 5.5rem;
+    right: 1rem;
+    padding: 0.55rem 0.95rem;
+    font-size: 0.8rem;
+    z-index: 900;
+  }
+
+  .drawer-panel {
+    max-width: 100%;
+    padding: 1.1rem;
+  }
+
+  .glass-modal-mobile {
+    max-width: calc(100vw - 1.5rem) !important;
+    padding: 1.25rem !important;
+    max-height: 90vh !important;
+    overflow-y: auto !important;
+  }
+
+  .btn {
+    padding: 0.65rem 1rem;
+    font-size: 0.875rem;
+  }
+
+  .input-field {
+    font-size: 0.95rem;
+  }
+
+  /* Split bill grid in mobile */
+  .split-bill-grid {
+    grid-template-columns: 1fr !important;
+  }
+
+  /* Admin tabs scrollable bar */
+  .admin-tabs-bar {
+    overflow-x: auto;
+    flex-wrap: nowrap !important;
+    padding-bottom: 0.5rem;
+    scrollbar-width: none;
+  }
+  
+  .admin-tabs-bar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .admin-tabs-bar .btn {
+    flex-shrink: 0;
+  }
+}
+
+@media (max-width: 480px) {
+  .container {
+    padding: 0.4rem;
+  }
+
+  h1 {
+    font-size: 1.5rem !important;
+  }
+
+  h2 {
+    font-size: 1.25rem !important;
+  }
+
+  h3 {
+    font-size: 1.1rem !important;
+  }
+
+  .user-header-glass {
+    padding: 0.7rem 0.8rem !important;
+  }
+
+  .call-waiter-btn {
+    bottom: 5.5rem;
+    right: 0.65rem;
+    padding: 0.5rem 0.8rem;
+    font-size: 0.75rem;
+  }
+
+  .mobile-cart-float-bar {
+    bottom: 0.5rem;
+    left: 0.5rem;
+    right: 0.5rem;
+    padding: 0.6rem 0.85rem;
+    border-radius: 14px;
+    z-index: 950;
+  }
+}
+
+/* ==========================================================================
+   LUXURY BILLING & DIGITAL INVOICE SYSTEM
+   ========================================================================== */
+
+.bill-receipt-paper {
+  background: var(--bg-card);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-lg);
+  padding: 1.5rem;
+  box-shadow: 0 12px 35px rgba(0, 0, 0, 0.4);
+  position: relative;
+}
+
+.bill-header-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  border-bottom: 1px dashed var(--glass-border);
+  padding-bottom: 1rem;
+  margin-bottom: 1.25rem;
+}
+
+.bill-itemized-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  margin-bottom: 1.25rem;
+}
+
+.bill-item-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.9rem;
+}
+
+.bill-item-name {
+  font-weight: 600;
+  color: var(--text-main);
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.bill-item-qty {
+  font-size: 0.78rem;
+  background: rgba(255, 255, 255, 0.08);
+  padding: 0.15rem 0.45rem;
+  border-radius: 6px;
+  font-weight: 700;
+}
+
+.bill-item-price {
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.bill-divider-dashed {
+  height: 1px;
+  border-top: 1px dashed var(--glass-border);
+  margin: 1rem 0;
+}
+
+.bill-summary-breakdown {
+  background: rgba(0, 0, 0, 0.25);
+  padding: 1rem;
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-bottom: 1.25rem;
+  border: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.bill-summary-line {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+
+.bill-grand-total-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 1.25rem;
+  font-weight: 800;
+  color: var(--text-main);
+  border-top: 1px solid var(--glass-border);
+  padding-top: 0.65rem;
+  margin-top: 0.25rem;
+}
+
+.tip-selector-container {
+  margin-bottom: 1.25rem;
+}
+
+.tip-pills-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0.5rem;
+  margin-top: 0.4rem;
+}
+
+.tip-pill-btn {
+  padding: 0.45rem 0.6rem;
+  font-size: 0.82rem;
+  font-weight: 700;
+  border-radius: 8px;
+  border: 1px solid var(--glass-border);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-main);
+  cursor: pointer;
+  transition: all 0.2s ease;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.tip-pill-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: var(--primary);
+}
+
+.tip-pill-btn.active {
+  background: var(--primary);
+  color: var(--bg-darker);
+  border-color: transparent;
+  box-shadow: 0 4px 15px var(--primary-glow);
+}
+
+.split-bill-card {
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--glass-border);
+  border-radius: 12px;
+  padding: 0.85rem 1rem;
+  margin-bottom: 1.25rem;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.split-counter-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  background: rgba(0, 0, 0, 0.3);
+  padding: 0.25rem 0.5rem;
+  border-radius: 8px;
+  border: 1px solid var(--glass-border);
+}
+
+.split-control-btn {
+  background: none;
+  border: none;
+  color: var(--text-main);
+  cursor: pointer;
+  padding: 0.3rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.1s ease;
+}
+
+.split-control-btn:active {
+  transform: scale(0.9);
+}
+
+.upi-payment-box {
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid var(--glass-border);
+  border-radius: 14px;
+  padding: 1.25rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.85rem;
+  margin-bottom: 1.5rem;
+}
+
+.upi-qr-frame {
+  width: 150px;
+  height: 150px;
+  background: #ffffff;
+  padding: 0.6rem;
+  border-radius: 12px;
+  box-shadow: 0 8px 25px rgba(0, 0, 0, 0.5);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.upi-qr-frame img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.digital-receipt-tabs-bar {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.4rem;
+  background: rgba(0, 0, 0, 0.3);
+  padding: 0.3rem;
+  border-radius: 10px;
+  margin-bottom: 1rem;
+}
+
+.receipt-action-grid {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr 1fr;
+  gap: 0.45rem;
+  margin-top: 0.85rem;
+}
+
+@media (max-width: 640px) {
+  .bill-receipt-paper {
+    padding: 1rem;
+  }
+
+  .tip-pills-grid {
+    gap: 0.35rem;
+  }
+
+  .tip-pill-btn {
+    padding: 0.4rem 0.3rem;
+    font-size: 0.78rem;
+  }
+
+  .upi-qr-frame {
+    width: 130px;
+    height: 130px;
+  }
+
+  .receipt-action-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+}

@@ -1,20 +1,44 @@
-import { useState, useEffect } from 'react';
-import { useMenu, useOrders, usePaymentDetails, useTables, useCurrency } from '../hooks/useStore';
-import { ShoppingCart, Plus, Minus, Send, QrCode, CreditCard, Clock, Copy, Check, AlertTriangle, Search, Filter, Info, Users, Heart, Sparkles, CheckCircle2, ChevronRight, X } from 'lucide-react';
+import { useState, useEffect, useRef } from 'react';
+import { useMenu, useOrders, usePaymentDetails, useTables, useCurrency, useServiceRequests, useRestaurantSettings } from '../hooks/useStore';
+import { ShoppingCart, Plus, Minus, Send, QrCode, CreditCard, Clock, Copy, Check, AlertTriangle, Search, Filter, Info, Users, Heart, Sparkles, CheckCircle2, ChevronRight, X, Bell, UtensilsCrossed, HelpCircle, ShieldCheck, Mail, Phone, MessageSquare, Printer, Share2, FileText, ChevronDown, ChevronUp, FileDown } from 'lucide-react';
 import { useParams, useSearchParams, Link } from 'react-router-dom';
 import { showToast } from '../utils/toast';
 import { sound } from '../utils/sound';
+import { generateReceiptText, sendViaWhatsApp, sendViaSMS, sendViaEmail, printReceipt } from '../utils/receiptUtils';
+import { downloadPdfInvoice, sendPdfToEmail, sharePdfInvoice } from '../utils/pdfReceiptUtils';
+
+const servicePresets = [
+  { icon: '🙋‍♂️', title: 'Waiter Assistance' },
+  { icon: '💧', title: 'Request Water' },
+  { icon: '🍴', title: 'Cutlery / Napkins' },
+  { icon: '🧽', title: 'Clean Table' },
+  { icon: '💳', title: 'Bill & Payment' },
+  { icon: '💬', title: 'Custom Request' }
+];
+
+const instructionPresets = [
+  'Less Spicy',
+  'Extra Spicy',
+  'No Onion/Garlic',
+  'Extra Napkins',
+  'Sauce on the Side',
+  'Serve Hot'
+];
 
 export default function User() {
   const { menu } = useMenu();
   const { placeOrder, orders } = useOrders();
   const { paymentDetails } = usePaymentDetails();
   const { tables } = useTables();
-  const { formatPrice } = useCurrency();
+  const { currency, formatPrice } = useCurrency();
+  const { requestService } = useServiceRequests();
+  const { waiterCallEnabled } = useRestaurantSettings();
   const { tableNo } = useParams();
   const [searchParams] = useSearchParams();
   const token = searchParams.get('token');
   
+  const searchInputRef = useRef(null);
+
   const tableOrders = orders.filter(o => o.tableNo === tableNo && !o.paid);
   const allDelivered = tableOrders.length > 0 && tableOrders.every(o => o.status === 'delivered');
   
@@ -24,9 +48,26 @@ export default function User() {
   const [searchQuery, setSearchQuery] = useState('');
   const [filterVeg, setFilterVeg] = useState(false);
   const [filterSpicy, setFilterSpicy] = useState(false);
+  const [filterGF, setFilterGF] = useState(false);
   const [selectedItemModal, setSelectedItemModal] = useState(null);
   
+  // Mobile Cart Drawer State
+  const [isCartDrawerOpen, setIsCartDrawerOpen] = useState(false);
+
+  // Call Waiter / Service Modal State
+  const [isServiceModalOpen, setIsServiceModalOpen] = useState(false);
+  const [serviceType, setServiceType] = useState('Waiter Assistance');
+  const [serviceNote, setServiceNote] = useState('');
+  
+  // Digital Receipt Sender States
+  const [receiptPhone, setReceiptPhone] = useState('');
+  const [receiptEmail, setReceiptEmail] = useState('');
+  const [receiptTab, setReceiptTab] = useState('phone'); // 'phone' | 'email'
+  const [showReceiptPreview, setShowReceiptPreview] = useState(false);
+  const [receiptCopied, setReceiptCopied] = useState(false);
+
   const [isTableClosed, setIsTableClosed] = useState(false);
+  const [isBillModalOpen, setIsBillModalOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const [now, setNow] = useState(Date.now());
   
@@ -34,9 +75,40 @@ export default function User() {
   const [splitCount, setSplitCount] = useState(1);
   const [tipPercent, setTipPercent] = useState(10);
 
+
+  // Live timer interval
   useEffect(() => {
     const interval = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(interval);
+  }, []);
+
+  // Keyboard navigation shortcuts
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) {
+        if (e.key === 'Escape') {
+          e.target.blur();
+        }
+        return;
+      }
+
+      if (e.key === '/') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        sound.playTap();
+      } else if (e.key === 'c' || e.key === 'C') {
+        e.preventDefault();
+        setIsCartDrawerOpen(prev => !prev);
+        sound.playTap();
+      } else if (e.key === 'Escape') {
+        setSelectedItemModal(null);
+        setIsServiceModalOpen(false);
+        setIsCartDrawerOpen(false);
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
   if (!tableNo) {
@@ -60,8 +132,9 @@ export default function User() {
                 key={t.id} 
                 to={`/user/${t.number}?token=${t.token}`} 
                 onClick={() => sound.playTap()}
-                className="btn btn-secondary"
+                className="btn btn-secondary touch-target"
                 style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.2rem', padding: '0.75rem' }}
+                aria-label={`Select demo Table ${t.number}, ${t.capacity || 4} guests`}
               >
                 <span style={{ fontWeight: 800 }}>Table {t.number}</span>
                 <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
@@ -93,7 +166,7 @@ export default function User() {
             <Link 
               to={`/user/${tables[0].number}?token=${tables[0].token}`} 
               onClick={() => sound.playTap()}
-              className="btn btn-primary"
+              className="btn btn-primary touch-target"
             >
               Switch to Active Table {tables[0].number}
             </Link>
@@ -113,7 +186,8 @@ export default function User() {
                           (item.description && item.description.toLowerCase().includes(searchQuery.toLowerCase()));
     const matchesVeg = !filterVeg || item.isVeg;
     const matchesSpicy = !filterSpicy || item.isSpicy;
-    return matchesCat && matchesSearch && matchesVeg && matchesSpicy;
+    const matchesGF = !filterGF || item.isGF;
+    return matchesCat && matchesSearch && matchesVeg && matchesSpicy && matchesGF;
   });
 
   const addToCart = (item) => {
@@ -128,15 +202,28 @@ export default function User() {
     } else {
       setCart([...cart, { ...item, quantity: 1 }]);
     }
+    sound.announce(`Added 1 ${item.name} to cart.`);
   };
 
   const removeFromCart = (id) => {
     sound.playTap();
     const existing = cart.find(c => c.id === id);
+    if (!existing) return;
     if (existing.quantity === 1) {
       setCart(cart.filter(c => c.id !== id));
+      sound.announce(`Removed ${existing.name} from cart.`);
     } else {
       setCart(cart.map(c => c.id === id ? { ...c, quantity: c.quantity - 1 } : c));
+      sound.announce(`Updated ${existing.name} quantity to ${existing.quantity - 1}.`);
+    }
+  };
+
+  const addInstructionPreset = (text) => {
+    sound.playTap();
+    if (cartNotes.includes(text)) {
+      setCartNotes(cartNotes.replace(text, '').replace(/,\s*,/g, ',').trim());
+    } else {
+      setCartNotes(cartNotes ? `${cartNotes}, ${text}` : text);
     }
   };
 
@@ -145,7 +232,16 @@ export default function User() {
     placeOrder(tableNo, cart, cartNotes);
     setCart([]);
     setCartNotes('');
+    setIsCartDrawerOpen(false);
     showToast(`Order sent to kitchen for Table ${tableNo}!`, 'success');
+  };
+
+  const handleServiceSubmit = (e) => {
+    e.preventDefault();
+    requestService(tableNo, serviceType, serviceNote);
+    setIsServiceModalOpen(false);
+    setServiceNote('');
+    showToast(`Service request (${serviceType}) sent! Staff is on the way.`, 'success');
   };
 
   const handleCopy = () => {
@@ -163,156 +259,747 @@ export default function User() {
   const grandTotal = tableTotalRaw + tipAmount;
   const perPersonAmount = splitCount > 0 ? grandTotal / splitCount : grandTotal;
 
-  return (
-    <div className="container animate-fade-in" style={{ paddingBottom: '6rem' }}>
-      
-      {/* Header Banner */}
-      <div className="glass" style={{ padding: '1.5rem 2rem', marginBottom: '2rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
-        <div>
-          <span style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--primary)', letterSpacing: '0.05em' }}>AURA DINING EXPERIENCE</span>
-          <h2 style={{ fontSize: '2.2rem', margin: 0 }}>Gourmet <span className="text-gradient">Menu</span></h2>
+  // Consolidate identical items across orders for clean receipt
+  const allTableItems = tableOrders.flatMap(o => o.items);
+  const consolidatedItems = [];
+  allTableItems.forEach(i => {
+    const exist = consolidatedItems.find(ci => ci.id === i.id);
+    if (exist) {
+      exist.quantity += i.quantity;
+    } else {
+      consolidatedItems.push({ ...i });
+    }
+  });
+
+  const receiptContent = generateReceiptText({
+    restaurantName: paymentDetails.name || 'Aura Dining & Lounge',
+    tableNo,
+    items: consolidatedItems,
+    subtotal: tableTotalRaw,
+    tipPercent,
+    tipAmount,
+    grandTotal,
+    splitCount,
+    perPersonAmount: splitCount > 1 ? perPersonAmount : null,
+    currency,
+    paymentUrl: paymentDetails.paymentUrl
+  });
+
+  const handleSendWhatsApp = () => {
+    if (!receiptPhone.trim()) {
+      showToast('Please enter customer mobile number for WhatsApp receipt.', 'warning');
+      return;
+    }
+    sound.playTap();
+    sendViaWhatsApp(receiptPhone, receiptContent);
+    showToast(`WhatsApp receipt dispatch initiated for +${receiptPhone.replace(/[^0-9]/g, '')}!`, 'success');
+  };
+
+  const handleSendSMS = () => {
+    if (!receiptPhone.trim()) {
+      showToast('Please enter customer mobile number for SMS receipt.', 'warning');
+      return;
+    }
+    sound.playTap();
+    sendViaSMS(receiptPhone, receiptContent);
+    showToast(`SMS receipt prepared for ${receiptPhone}!`, 'success');
+  };
+
+  const getReceiptOrderData = () => ({
+    restaurantName: paymentDetails.name || 'Aura Dining & Lounge',
+    tableNo,
+    items: tableOrders.flatMap(o => o.items),
+    subtotal: tableTotalRaw,
+    tipPercent,
+    tipAmount,
+    grandTotal,
+    splitCount,
+    perPersonAmount,
+    currency,
+    orderId: tableOrders[0]?.id || Date.now().toString().slice(-6),
+    date: new Date().toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }),
+    paymentMode: 'UPI / Online'
+  });
+
+  const handleDownloadPdf = () => {
+    try {
+      sound.playTap();
+      const fileName = downloadPdfInvoice(getReceiptOrderData());
+      showToast(`Generated & downloaded PDF bill: ${fileName}`, 'success');
+    } catch (err) {
+      console.error(err);
+      showToast('Could not generate PDF. Please try again.', 'error');
+    }
+  };
+
+  const handleSharePdf = async () => {
+    try {
+      sound.playTap();
+      const res = await sharePdfInvoice(getReceiptOrderData());
+      if (res.method === 'native-file') {
+        showToast('PDF Tax Invoice shared successfully!', 'success');
+      } else if (res.method === 'native-text-download') {
+        showToast(`PDF invoice downloaded (${res.fileName}) & share opened!`, 'success');
+      } else if (res.method === 'download') {
+        showToast(`PDF invoice downloaded: ${res.fileName}`, 'success');
+      }
+    } catch (err) {
+      console.error(err);
+      showToast('Could not share PDF. Please try downloading instead.', 'error');
+    }
+  };
+
+  const handleSendEmail = (provider = 'gmail') => {
+    if (!receiptEmail.trim() || !receiptEmail.includes('@')) {
+      showToast('Please enter a valid email address.', 'warning');
+      return;
+    }
+    sound.playTap();
+    try {
+      const orderData = getReceiptOrderData();
+      const fileName = sendPdfToEmail(receiptEmail, orderData, provider);
+      const providerLabel = provider === 'gmail' ? 'Gmail Web' : provider === 'outlook' ? 'Outlook Web' : 'Mail App';
+      showToast(`Official PDF bill (${fileName}) downloaded & opened in ${providerLabel}!`, 'success');
+    } catch (err) {
+      sendViaEmail(receiptEmail, receiptContent, tableNo, provider);
+      showToast(`Opening bill receipt in ${provider}!`, 'success');
+    }
+  };
+
+  const handleCopyReceipt = () => {
+    navigator.clipboard.writeText(receiptContent);
+    setReceiptCopied(true);
+    sound.playTap();
+    showToast('Itemized invoice copied to clipboard!', 'success');
+    setTimeout(() => setReceiptCopied(false), 2000);
+  };
+
+  const handlePrintReceipt = () => {
+    sound.playTap();
+    printReceipt(receiptContent, paymentDetails.name);
+    showToast('Opening printable receipt...', 'success');
+  };
+
+  const renderBillingModule = (isModalMode = false) => {
+    return (
+      <div className={isModalMode ? "" : "bill-receipt-paper"} style={isModalMode ? { border: 'none', background: 'transparent', padding: 0, boxShadow: 'none' } : {}}>
+        {/* Bill Header */}
+        <div className="bill-header-row">
+          <div>
+            <div style={{ fontSize: '0.72rem', fontWeight: 800, color: 'var(--primary)', letterSpacing: '0.06em' }}>
+              {paymentDetails.name ? paymentDetails.name.toUpperCase() : 'AURA DINING & LOUNGE'}
+            </div>
+            <h4 style={{ margin: '0.2rem 0', fontSize: '1.25rem' }}>Dining Bill & Settlement</h4>
+            <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+              <span>Table {tableNo}</span> • <span>Invoice #{tableOrders[0]?.id || Date.now().toString().slice(-6)}</span>
+            </div>
+          </div>
+          <div className="badge badge-delivered" style={{ padding: '0.35rem 0.65rem', fontSize: '0.75rem', fontWeight: 700 }}>
+            <CheckCircle2 size={13} /> {allDelivered ? 'Delivered' : 'Running Bill'}
+          </div>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
-          <div style={{ background: 'linear-gradient(135deg, var(--primary), var(--secondary))', color: 'white', padding: '0.6rem 1.25rem', borderRadius: '14px', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '0.65rem', boxShadow: '0 4px 15px var(--primary-glow)' }}>
-            <Sparkles size={18} />
-            <span>Table {tableNo}</span>
-            {table && (
-              <span style={{ fontSize: '0.8rem', background: 'rgba(0,0,0,0.25)', padding: '0.2rem 0.6rem', borderRadius: '9999px', display: 'inline-flex', alignItems: 'center', gap: '0.3rem', fontWeight: 600 }}>
-                <Users size={13} /> {table.capacity || 4} Seats
+        {/* Itemized Table of Ordered Dishes */}
+        <div style={{ marginBottom: '1.25rem' }}>
+          <div style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: '0.5rem', display: 'flex', justifyContent: 'space-between' }}>
+            <span>ITEM & QUANTITY</span>
+            <span>TOTAL</span>
+          </div>
+          <div className="bill-itemized-list">
+            {consolidatedItems.map(item => (
+              <div key={item.id} className="bill-item-row">
+                <div className="bill-item-name">
+                  <span className={`veg-symbol ${item.isVeg ? 'veg' : 'non-veg'}`} style={{ width: '13px', height: '13px' }}>
+                    <span className="veg-symbol-dot" style={{ width: '4px', height: '4px' }} />
+                  </span>
+                  <span>{item.name}</span>
+                  <span className="bill-item-qty">{item.quantity}x</span>
+                </div>
+                <div className="bill-item-price">
+                  {formatPrice(item.price * item.quantity)}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* Interactive Split Bill Section */}
+        <div className="split-bill-card">
+          <div>
+            <div style={{ fontWeight: 700, fontSize: '0.88rem', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+              <Users size={15} color="var(--primary)" /> Split Across Guests
+            </div>
+            <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+              {splitCount === 1 ? 'Single payer' : `Split into ${splitCount} equal shares`}
+            </div>
+          </div>
+          <div className="split-counter-controls">
+            <button
+              onClick={() => { setSplitCount(Math.max(1, splitCount - 1)); sound.playTap(); }}
+              className="split-control-btn touch-target"
+              aria-label="Decrease split guests"
+            >
+              <Minus size={14} />
+            </button>
+            <span style={{ fontWeight: 800, fontSize: '0.9rem', minWidth: '22px', textAlign: 'center' }}>
+              {splitCount}
+            </span>
+            <button
+              onClick={() => { setSplitCount(splitCount + 1); sound.playTap(); }}
+              className="split-control-btn touch-target"
+              aria-label="Increase split guests"
+            >
+              <Plus size={14} />
+            </button>
+          </div>
+        </div>
+
+        {/* Interactive Service Tip Selector */}
+        <div className="tip-selector-container">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--text-muted)' }}>
+              Add Service Tip:
+            </span>
+            {tipPercent > 0 && (
+              <span style={{ fontSize: '0.78rem', color: 'var(--primary)', fontWeight: 700 }}>
+                +{formatPrice(tipAmount)}
               </span>
             )}
           </div>
+          <div className="tip-pills-grid">
+            {[0, 5, 10, 15].map(pct => (
+              <button
+                key={pct}
+                type="button"
+                onClick={() => { setTipPercent(pct); sound.playTap(); }}
+                className={`tip-pill-btn touch-target ${tipPercent === pct ? 'active' : ''}`}
+              >
+                <span>{pct === 0 ? 'No Tip' : `${pct}%`}</span>
+                <span style={{ fontSize: '0.68rem', opacity: 0.85 }}>
+                  {pct === 0 ? '0' : formatPrice((tableTotalRaw * pct) / 100)}
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Real-time Summary Breakdown */}
+        <div className="bill-summary-breakdown">
+          <div className="bill-summary-line">
+            <span>Dishes Subtotal ({consolidatedItems.reduce((s, i) => s + i.quantity, 0)} items):</span>
+            <span style={{ color: 'var(--text-main)', fontWeight: 600 }}>{formatPrice(tableTotalRaw)}</span>
+          </div>
+          <div className="bill-summary-line">
+            <span>Taxes & GST (Included):</span>
+            <span style={{ color: 'var(--text-main)' }}>{formatPrice((tableTotalRaw * 0.05))} (5%)</span>
+          </div>
+          <div className="bill-summary-line">
+            <span>Staff Tip ({tipPercent}%):</span>
+            <span style={{ color: 'var(--text-main)', fontWeight: 600 }}>{formatPrice(tipAmount)}</span>
+          </div>
+          <div className="bill-grand-total-row">
+            <span>Grand Total:</span>
+            <span className="text-gradient">{formatPrice(grandTotal)}</span>
+          </div>
+          {splitCount > 1 && (
+            <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--accent)', fontWeight: 800, fontSize: '0.95rem', marginTop: '0.35rem', paddingTop: '0.35rem', borderTop: '1px dashed rgba(255,255,255,0.1)' }}>
+              <span>Per Person ({splitCount}x):</span>
+              <span>{formatPrice(perPersonAmount)}</span>
+            </div>
+          )}
+        </div>
+
+        {/* UPI / QR Payment Card */}
+        <div className="upi-payment-box">
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', color: 'var(--text-main)', fontWeight: 700, fontSize: '0.9rem' }}>
+            <QrCode size={18} color="var(--primary)" />
+            <span>Scan to Pay via Any UPI App</span>
+          </div>
+
+          {paymentDetails.qrImageUrl ? (
+            <div className="upi-qr-frame">
+              <img src={paymentDetails.qrImageUrl} alt="Payment QR Code" />
+            </div>
+          ) : (
+            <div className="upi-qr-frame" style={{ flexDirection: 'column', color: '#000', fontSize: '0.8rem', textAlign: 'center' }}>
+              <QrCode size={64} color="#000" />
+              <span style={{ fontWeight: 700, marginTop: '0.4rem' }}>{paymentDetails.upiId || 'merchant@upi'}</span>
+            </div>
+          )}
+
+          {/* Quick UPI Intent Link for Mobile & Copy Button */}
+          <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+            {paymentDetails.paymentUrl && (
+              <a
+                href={paymentDetails.paymentUrl}
+                className="btn btn-success touch-target"
+                style={{ width: '100%', padding: '0.65rem', fontSize: '0.88rem', fontWeight: 800, textAlign: 'center', textDecoration: 'none' }}
+              >
+                ⚡ Open UPI App to Pay {formatPrice(perPersonAmount)}
+              </a>
+            )}
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', background: 'rgba(255,255,255,0.08)', padding: '0.4rem 0.65rem', borderRadius: '8px', justifyContent: 'space-between' }}>
+              <span style={{ fontFamily: 'monospace', fontSize: '0.75rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--text-muted)' }}>
+                {paymentDetails.paymentUrl || `upi://pay?pa=${paymentDetails.upiId}&am=${grandTotal}`}
+              </span>
+              <button
+                onClick={handleCopy}
+                className="touch-target"
+                style={{ background: 'none', border: 'none', color: 'var(--accent)', cursor: 'pointer', padding: '0.2rem', display: 'flex', flexShrink: 0 }}
+                title="Copy Payment Link"
+                aria-label="Copy Payment Link"
+              >
+                {copied ? <Check size={16} color="var(--success)" /> : <Copy size={16} />}
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Digital Bill Receipt Dispatch Suite */}
+        <div style={{ borderTop: '1px solid var(--glass-border)', paddingTop: '1.15rem' }}>
+          {/* Primary Quick PDF Share Action */}
+          <button
+            type="button"
+            onClick={handleSharePdf}
+            className="btn btn-primary touch-target"
+            style={{ width: '100%', padding: '0.65rem 1rem', fontSize: '0.9rem', fontWeight: 800, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem', marginBottom: '1.15rem', background: 'linear-gradient(135deg, var(--primary), var(--secondary))', color: 'var(--bg-darker)', boxShadow: '0 4px 15px var(--primary-glow)' }}
+            title="Share official PDF Invoice directly to WhatsApp, Telegram, AirDrop, or other apps"
+          >
+            <Share2 size={17} />
+            <span>Share Bill as PDF</span>
+          </button>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', marginBottom: '0.75rem' }}>
+            <FileDown size={16} color="var(--primary)" />
+            <h5 style={{ margin: 0, fontSize: '0.92rem' }}>Send or Download Invoice</h5>
+          </div>
+
+          {/* Mode Selector Tabs */}
+          <div className="digital-receipt-tabs-bar">
+            <button
+              type="button"
+              onClick={() => { setReceiptTab('phone'); sound.playTap(); }}
+              className={`touch-target ${receiptTab === 'phone' ? 'btn btn-primary' : 'btn btn-secondary'}`}
+              style={{ padding: '0.4rem 0.6rem', fontSize: '0.8rem', gap: '0.35rem' }}
+            >
+              <Phone size={14} /> Mobile Phone
+            </button>
+            <button
+              type="button"
+              onClick={() => { setReceiptTab('email'); sound.playTap(); }}
+              className={`touch-target ${receiptTab === 'email' ? 'btn btn-primary' : 'btn btn-secondary'}`}
+              style={{ padding: '0.4rem 0.6rem', fontSize: '0.8rem', gap: '0.35rem' }}
+            >
+              <Mail size={14} /> Email ID
+            </button>
+          </div>
+
+          {/* PHONE / WHATSAPP / SMS SENDER */}
+          {receiptTab === 'phone' ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+              <div className="input-group">
+                <label style={{ fontSize: '0.75rem' }}>Customer Mobile Number</label>
+                <div style={{ position: 'relative' }}>
+                  <Phone size={15} color="var(--text-muted)" style={{ position: 'absolute', left: '0.85rem', top: '50%', transform: 'translateY(-50%)' }} />
+                  <input
+                    type="tel"
+                    className="input-field"
+                    style={{ paddingLeft: '2.4rem', fontSize: '0.85rem', height: '40px' }}
+                    placeholder="e.g. 9876543210 or +91..."
+                    value={receiptPhone}
+                    onChange={e => setReceiptPhone(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem' }}>
+                <button
+                  type="button"
+                  onClick={handleSendWhatsApp}
+                  className="btn btn-outline touch-target"
+                  style={{ borderColor: 'var(--success)', color: 'var(--success)', padding: '0.5rem', fontSize: '0.8rem', gap: '0.4rem' }}
+                >
+                  <MessageSquare size={15} /> Send WhatsApp
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSendSMS}
+                  className="btn btn-secondary touch-target"
+                  style={{ padding: '0.5rem', fontSize: '0.8rem', gap: '0.4rem' }}
+                >
+                  <Phone size={15} /> Send via SMS
+                </button>
+              </div>
+            </div>
+          ) : (
+            /* EMAIL SENDER */
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+              <div className="input-group">
+                <label style={{ fontSize: '0.75rem' }}>Customer Email Address</label>
+                <div style={{ position: 'relative' }}>
+                  <Mail size={15} color="var(--text-muted)" style={{ position: 'absolute', left: '0.85rem', top: '50%', transform: 'translateY(-50%)' }} />
+                  <input
+                    type="email"
+                    className="input-field"
+                    style={{ paddingLeft: '2.4rem', fontSize: '0.85rem', height: '40px' }}
+                    placeholder="e.g. customer@example.com"
+                    value={receiptEmail}
+                    onChange={e => setReceiptEmail(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              <div style={{ background: 'rgba(224, 168, 77, 0.1)', border: '1px solid rgba(224, 168, 77, 0.3)', padding: '0.45rem 0.65rem', borderRadius: '8px', fontSize: '0.75rem', color: 'var(--primary)' }}>
+                📄 Generates official itemized <strong>PDF Tax Invoice</strong> for customer.
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+                <button
+                  type="button"
+                  onClick={() => handleSendEmail('gmail')}
+                  className="btn btn-primary touch-target"
+                  style={{ width: '100%', padding: '0.55rem', fontSize: '0.82rem', gap: '0.45rem', background: '#ea4335', borderColor: '#ea4335', color: '#fff' }}
+                  title="Generate PDF & open pre-filled bill in Gmail web composer"
+                >
+                  <Mail size={15} /> Send PDF Bill to Gmail
+                </button>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.45rem' }}>
+                  <button
+                    type="button"
+                    onClick={() => handleSendEmail('mailto')}
+                    className="btn btn-secondary touch-target"
+                    style={{ padding: '0.45rem', fontSize: '0.78rem', gap: '0.35rem' }}
+                    title="Generate PDF & open system default mail app"
+                  >
+                    <Mail size={14} /> Mail App
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSendEmail('outlook')}
+                    className="btn btn-secondary touch-target"
+                    style={{ padding: '0.45rem', fontSize: '0.78rem', gap: '0.35rem' }}
+                    title="Generate PDF & open in Outlook web composer"
+                  >
+                    <Mail size={14} /> Outlook Web
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Auxiliary Download PDF, Print & Copy Actions */}
+          <div className="receipt-action-grid">
+            <button
+              type="button"
+              onClick={handleDownloadPdf}
+              className="btn btn-primary touch-target"
+              style={{ padding: '0.45rem', fontSize: '0.76rem', gap: '0.3rem', background: 'rgba(224, 168, 77, 0.2)', borderColor: 'var(--primary)', color: 'var(--primary)' }}
+              title="Download official PDF Tax Invoice directly"
+            >
+              <FileDown size={14} /> Download PDF
+            </button>
+            <button
+              type="button"
+              onClick={handlePrintReceipt}
+              className="btn btn-secondary touch-target"
+              style={{ padding: '0.45rem', fontSize: '0.76rem', gap: '0.3rem' }}
+              title="Print or Save PDF invoice"
+            >
+              <Printer size={14} /> Print
+            </button>
+            <button
+              type="button"
+              onClick={handleCopyReceipt}
+              className="btn btn-secondary touch-target"
+              style={{ padding: '0.45rem', fontSize: '0.76rem', gap: '0.3rem' }}
+              title="Copy itemized bill text"
+            >
+              {receiptCopied ? <Check size={14} color="var(--success)" /> : <Copy size={14} />}
+              <span>{receiptCopied ? 'Copied!' : 'Copy Bill'}</span>
+            </button>
+          </div>
+
+          {/* Collapsible Receipt Preview */}
+          <div style={{ marginTop: '0.75rem' }}>
+            <button
+              type="button"
+              onClick={() => { setShowReceiptPreview(!showReceiptPreview); sound.playTap(); }}
+              style={{
+                background: 'none',
+                border: 'none',
+                color: 'var(--text-muted)',
+                cursor: 'pointer',
+                fontSize: '0.75rem',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '0.3rem',
+                padding: '0.2rem 0'
+              }}
+            >
+              <FileText size={13} />
+              <span>{showReceiptPreview ? 'Hide itemized receipt preview' : 'View itemized receipt preview'}</span>
+              {showReceiptPreview ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+            </button>
+
+            {showReceiptPreview && (
+              <div style={{ marginTop: '0.5rem', background: '#000', color: '#10b981', padding: '0.75rem', borderRadius: '8px', fontFamily: 'monospace', fontSize: '0.72rem', whiteSpace: 'pre-wrap', lineHeight: 1.3, maxHeight: '200px', overflowY: 'auto', border: '1px solid var(--glass-border)' }}>
+                {receiptContent}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <div className="container animate-fade-in" style={{ paddingBottom: '6rem' }}>
+      
+      {/* Sleek Dining Table Header Banner */}
+      <div className="glass user-header-glass" style={{ padding: '1rem 1.4rem', marginBottom: '1.25rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+          <div style={{ background: 'linear-gradient(135deg, var(--primary), var(--secondary))', color: 'var(--bg-darker)', padding: '0.45rem 0.85rem', borderRadius: '12px', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '0.45rem', boxShadow: '0 4px 15px var(--primary-glow)', fontSize: '0.88rem' }}>
+            <Sparkles size={15} />
+            <span>Table {tableNo}</span>
+          </div>
+          {table && (
+            <span style={{ fontSize: '0.75rem', background: 'rgba(255,255,255,0.06)', padding: '0.2rem 0.55rem', borderRadius: '9999px', display: 'inline-flex', alignItems: 'center', gap: '0.25rem', fontWeight: 600, color: 'var(--text-muted)' }}>
+              <Users size={12} /> {table.capacity || 4} Seats
+            </span>
+          )}
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+          {/* Quick Call Waiter Header Action (Shown only when enabled by Admin) */}
+          {waiterCallEnabled && (
+            <button 
+              onClick={() => { setIsServiceModalOpen(true); sound.playTap(); }}
+              className="btn btn-secondary touch-target"
+              style={{ padding: '0.45rem 0.85rem', fontSize: '0.82rem', borderColor: 'rgba(234, 179, 8, 0.4)' }}
+              aria-label="Call Waiter or Request Assistance"
+            >
+              <Bell size={14} color="var(--warning)" className="animate-bell-ring" />
+              <span>Call Waiter</span>
+            </button>
+          )}
+
+          {/* Quick Cart Drawer Icon for Mobile */}
+          {cartItemCount > 0 && (
+            <button
+              onClick={() => { setIsCartDrawerOpen(true); sound.playTap(); }}
+              className="btn btn-primary touch-target"
+              style={{ padding: '0.45rem 0.85rem', fontSize: '0.82rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
+              aria-label="Open Cart Drawer"
+            >
+              <ShoppingCart size={15} />
+              <span>{cartItemCount}</span>
+            </button>
+          )}
         </div>
       </div>
 
       {/* Main Grid: Menu vs Cart/Status Drawer */}
       <div className="user-layout-grid">
-        
         {/* Left Main Column: Search, Filter Tabs & Food Cards */}
         <div>
+          {/* Active Order Quick Tracker for Mobile */}
+          {tableOrders.length > 0 && (
+            <div className="glass mobile-only-order-banner" style={{ padding: '0.75rem 1rem', marginBottom: '1rem', borderLeft: '4px solid var(--accent)', justifyContent: 'space-between', alignItems: 'center', borderRadius: '12px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
+                <Clock size={16} color="var(--accent)" className="animate-pulse" />
+                <div>
+                  <div style={{ fontWeight: 800, fontSize: '0.85rem' }}>Table {tableNo} Active Order ({tableOrders.length} {tableOrders.length === 1 ? 'item' : 'items'})</div>
+                  <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                    {allDelivered ? 'Delivered! Ready for bill & payment.' : 'Kitchen is preparing your dishes.'}
+                  </div>
+                </div>
+              </div>
+              <button 
+                onClick={() => {
+                  setIsBillModalOpen(true);
+                  setIsTableClosed(true);
+                  sound.playTap();
+                }}
+                className="btn btn-secondary touch-target"
+                style={{ padding: '0.35rem 0.65rem', fontSize: '0.75rem', gap: '0.3rem' }}
+                aria-label="View bill and settlement modal"
+              >
+                <CreditCard size={14} color="var(--primary)" />
+                <span>View Bill</span>
+              </button>
+            </div>
+          )}
+
           {/* Search & Filter Bar */}
-          <div className="glass" style={{ padding: '1rem 1.25rem', marginBottom: '1.5rem', display: 'flex', gap: '1rem', flexWrap: 'wrap', alignItems: 'center' }}>
-            <div style={{ flex: 1, minWidth: '220px', position: 'relative' }}>
-              <Search size={18} color="var(--text-muted)" style={{ position: 'absolute', left: '1rem', top: '50%', transform: 'translateY(-50%)' }} />
+          <div className="glass user-search-filter-wrap" style={{ padding: '0.85rem 1rem', marginBottom: '1.15rem', display: 'flex', gap: '0.65rem', flexWrap: 'wrap', alignItems: 'center' }}>
+            <div className="user-search-input-box" style={{ flex: 1, minWidth: '220px', position: 'relative' }}>
+              <Search size={16} color="var(--text-muted)" style={{ position: 'absolute', left: '0.85rem', top: '50%', transform: 'translateY(-50%)' }} />
               <input 
+                ref={searchInputRef}
                 type="text" 
                 className="input-field" 
-                style={{ paddingLeft: '2.75rem' }}
+                style={{ paddingLeft: '2.5rem', paddingRight: searchQuery ? '2.5rem' : '1rem', height: '42px', fontSize: '0.9rem' }}
                 placeholder="Search food, drinks, desserts..." 
+                aria-label="Search menu items"
                 value={searchQuery}
                 onChange={e => setSearchQuery(e.target.value)}
               />
+              {searchQuery && (
+                <button
+                  onClick={() => setSearchQuery('')}
+                  style={{ position: 'absolute', right: '0.75rem', top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', padding: '0.2rem', display: 'flex', alignItems: 'center' }}
+                  aria-label="Clear search"
+                >
+                  <X size={15} />
+                </button>
+              )}
             </div>
 
             {/* Dietary Toggle Chips */}
-            <div style={{ display: 'flex', gap: '0.5rem' }}>
+            <div className="dietary-chips-group" style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
               <button 
                 onClick={() => { setFilterVeg(!filterVeg); sound.playTap(); }}
-                className={`dietary-chip ${filterVeg ? 'dietary-veg' : ''}`}
-                style={{ cursor: 'pointer', opacity: filterVeg ? 1 : 0.6, padding: '0.6rem 0.9rem', fontSize: '0.85rem' }}
+                className={`dietary-chip ${filterVeg ? 'dietary-veg' : ''} touch-target`}
+                style={{ opacity: filterVeg ? 1 : 0.7, padding: '0.4rem 0.75rem', fontSize: '0.8rem' }}
+                aria-pressed={filterVeg}
               >
                 🌱 Veg Only
               </button>
               <button 
                 onClick={() => { setFilterSpicy(!filterSpicy); sound.playTap(); }}
-                className={`dietary-chip ${filterSpicy ? 'dietary-nonveg' : ''}`}
-                style={{ cursor: 'pointer', opacity: filterSpicy ? 1 : 0.6, padding: '0.6rem 0.9rem', fontSize: '0.85rem' }}
+                className={`dietary-chip ${filterSpicy ? 'dietary-nonveg' : ''} touch-target`}
+                style={{ opacity: filterSpicy ? 1 : 0.7, padding: '0.4rem 0.75rem', fontSize: '0.8rem' }}
+                aria-pressed={filterSpicy}
               >
                 🌶️ Spicy Only
               </button>
+              <button 
+                onClick={() => { setFilterGF(!filterGF); sound.playTap(); }}
+                className={`dietary-chip ${filterGF ? 'allergen-tag-gf' : ''} touch-target`}
+                style={{ opacity: filterGF ? 1 : 0.7, padding: '0.4rem 0.75rem', fontSize: '0.8rem' }}
+                aria-pressed={filterGF}
+              >
+                🌾 Gluten Free
+              </button>
+              {(filterVeg || filterSpicy || filterGF) && (
+                <button
+                  onClick={() => { setFilterVeg(false); setFilterSpicy(false); setFilterGF(false); sound.playTap(); }}
+                  style={{ background: 'none', border: 'none', color: 'var(--accent)', fontSize: '0.78rem', cursor: 'pointer', padding: '0.3rem 0.5rem', fontWeight: 600 }}
+                >
+                  Reset
+                </button>
+              )}
             </div>
           </div>
 
           {/* Sticky Category Tabs */}
-          <div className="category-filter-bar" style={{ marginBottom: '2rem' }}>
+          <div className="category-filter-bar" role="tablist" aria-label="Food Categories" style={{ marginBottom: '1.25rem' }}>
             {categories.map(cat => {
               const count = cat === 'All' ? menu.length : menu.filter(m => m.category === cat).length;
               return (
                 <button
                   key={cat}
+                  role="tab"
+                  aria-selected={selectedCategory === cat}
                   onClick={() => { setSelectedCategory(cat); sound.playTap(); }}
-                  className={`category-pill ${selectedCategory === cat ? 'active' : ''}`}
+                  className={`category-pill touch-target ${selectedCategory === cat ? 'active' : ''}`}
                 >
-                  {cat} <span style={{ opacity: 0.7, fontSize: '0.75rem', background: 'rgba(0,0,0,0.2)', padding: '0.1rem 0.4rem', borderRadius: '9999px' }}>{count}</span>
+                  {cat} <span style={{ opacity: 0.85, fontSize: '0.72rem', background: selectedCategory === cat ? 'rgba(0,0,0,0.25)' : 'rgba(255,255,255,0.08)', padding: '0.1rem 0.4rem', borderRadius: '9999px' }}>{count}</span>
                 </button>
               );
             })}
           </div>
 
-          {/* Food Cards Grid */}
-          <div className="grid-cards">
+          {/* Food Cards List / Grid */}
+          <div className="food-items-container">
             {filteredMenu.map(item => {
               const cartItem = cart.find(c => c.id === item.id);
               const qty = cartItem ? cartItem.quantity : 0;
 
               return (
-                <div key={item.id} className="glass glass-interactive" style={{ display: 'flex', flexDirection: 'column', overflow: 'hidden', opacity: item.inStock ? 1 : 0.6 }}>
-                  {/* Image Container */}
-                  <div style={{ height: '170px', overflow: 'hidden', position: 'relative' }}>
-                    <img 
-                      src={item.image} 
-                      alt={item.name} 
-                      style={{ width: '100%', height: '100%', objectFit: 'cover' }} 
-                      onError={(e) => { e.target.src = 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&w=600&q=80'; }}
-                    />
-                    
-                    {/* Badge Overlay */}
-                    <div style={{ position: 'absolute', top: '0.75rem', left: '0.75rem', display: 'flex', gap: '0.35rem' }}>
-                      {item.isVeg ? (
-                        <span className="dietary-chip dietary-veg">🌱 Veg</span>
-                      ) : (
-                        <span className="dietary-chip dietary-nonveg">🥩 Non-Veg</span>
-                      )}
-                      {item.isSpicy && <span className="dietary-chip dietary-nonveg">🌶️ Spicy</span>}
+                <div key={item.id} className="glass glass-interactive modern-food-item-card" style={{ opacity: item.inStock ? 1 : 0.6 }}>
+                  {/* Left Side: Food Info */}
+                  <div className="food-item-info">
+                    <div className="food-item-header">
+                      {/* Veg / Non-Veg Indicator Emblem */}
+                      <span className={`veg-symbol ${item.isVeg ? 'veg' : 'non-veg'}`} title={item.isVeg ? 'Vegetarian' : 'Non-Vegetarian'}>
+                        <span className="veg-symbol-dot" />
+                      </span>
+                      {item.isSpicy && <span className="dietary-mini-chip">🌶️ Spicy</span>}
+                      {item.isGF && <span className="dietary-mini-chip">🌾 GF</span>}
+                      <span className="food-prep-pill">
+                        <Clock size={11} color="var(--accent)" /> {item.prepTime || 10}m
+                      </span>
                     </div>
 
-                    <div style={{ position: 'absolute', top: '0.75rem', right: '0.75rem', background: 'rgba(0,0,0,0.65)', backdropFilter: 'blur(4px)', color: 'white', padding: '0.25rem 0.6rem', borderRadius: '9999px', fontSize: '0.75rem', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '4px' }}>
-                      <Clock size={12} color="var(--accent)" /> {item.prepTime || 10}m
-                    </div>
-
-                    {!item.inStock && (
-                      <div style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.7)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--danger)', fontWeight: 800, fontSize: '1rem', letterSpacing: '0.05em' }}>
-                        SOLD OUT
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Body Content */}
-                  <div style={{ padding: '1.25rem', display: 'flex', flexDirection: 'column', flex: 1 }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '0.4rem' }}>
-                      <h4 style={{ fontSize: '1.15rem', margin: 0 }}>{item.name}</h4>
-                      <button 
+                    <div className="food-title-row">
+                      <h4 className="food-item-title">{item.name}</h4>
+                      <button
                         onClick={() => { setSelectedItemModal(item); sound.playTap(); }}
-                        style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', padding: '0.2rem' }}
-                        title="View details"
+                        className="btn-info-icon touch-target"
+                        title="View details & allergens"
+                        aria-label={`View details for ${item.name}`}
                       >
-                        <Info size={18} />
+                        <Info size={16} />
                       </button>
                     </div>
 
-                    <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem', lineHeight: 1.4, marginBottom: '1rem', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
+                    <div className="food-item-price text-gradient">
+                      {formatPrice(item.price)}
+                    </div>
+
+                    <p className="food-item-desc">
                       {item.description || 'Prepared fresh on order by our executive chef.'}
                     </p>
+                  </div>
 
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 'auto' }}>
-                      <span className="text-gradient" style={{ fontWeight: 800, fontSize: '1.35rem' }}>{formatPrice(item.price)}</span>
+                  {/* Right Side: Food Image & Add / Stepper Button */}
+                  <div className="food-item-media-wrap">
+                    <div className="food-item-img-box">
+                      <img
+                        src={item.image}
+                        alt={item.name}
+                        loading="lazy"
+                        className="food-item-img"
+                        onError={(e) => { e.target.src = 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&w=600&q=80'; }}
+                      />
+                      {!item.inStock && (
+                        <div className="sold-out-overlay">
+                          <span>SOLD OUT</span>
+                        </div>
+                      )}
+                    </div>
 
-                      {/* Add / Qty Control */}
+                    {/* Action Stepper Box */}
+                    <div className="food-item-action-box">
                       {qty === 0 ? (
-                        <button 
+                        <button
                           onClick={() => addToCart(item)}
                           disabled={!item.inStock}
-                          className="btn btn-outline"
-                          style={{ padding: '0.45rem 1rem', fontSize: '0.875rem' }}
+                          className="btn-add-food touch-target"
+                          aria-label={`Add ${item.name} to cart`}
                         >
-                          <Plus size={16} /> Add
+                          <Plus size={14} /> ADD
                         </button>
                       ) : (
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', background: 'var(--primary)', padding: '0.25rem 0.5rem', borderRadius: '10px' }}>
-                          <button onClick={() => removeFromCart(item.id)} style={{ background: 'none', border: 'none', color: 'white', cursor: 'pointer', display: 'flex' }}><Minus size={16} /></button>
-                          <span style={{ fontWeight: 800, fontSize: '0.95rem', color: 'white', minWidth: '16px', textAlign: 'center' }}>{qty}</span>
-                          <button onClick={() => addToCart(item)} style={{ background: 'none', border: 'none', color: 'white', cursor: 'pointer', display: 'flex' }}><Plus size={16} /></button>
+                        <div className="food-stepper-box">
+                          <button
+                            onClick={() => removeFromCart(item.id)}
+                            className="stepper-btn touch-target"
+                            aria-label={`Decrease ${item.name} quantity`}
+                          >
+                            <Minus size={13} />
+                          </button>
+                          <span className="stepper-qty">{qty}</span>
+                          <button
+                            onClick={() => addToCart(item)}
+                            className="stepper-btn touch-target"
+                            aria-label={`Increase ${item.name} quantity`}
+                          >
+                            <Plus size={13} />
+                          </button>
                         </div>
                       )}
                     </div>
@@ -332,8 +1019,8 @@ export default function User() {
           )}
         </div>
 
-        {/* Right Sticky Column: Cart & Table Order Timeline Drawer */}
-        <div className="user-cart-sidebar" style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
+        {/* Right Sticky Column: Cart & Table Order Timeline */}
+        <div id="user-order-stepper-anchor" className="user-cart-sidebar" style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
           
           {/* Cart Card */}
           {!isTableClosed && (
@@ -356,7 +1043,7 @@ export default function User() {
                 </div>
               ) : (
                 <>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem', marginBottom: '1.25rem', maxHeight: '320px', overflowY: 'auto' }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem', marginBottom: '1.25rem', maxHeight: '300px', overflowY: 'auto' }}>
                     {cart.map(item => (
                       <div key={item.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: 'rgba(0,0,0,0.2)', padding: '0.75rem', borderRadius: '12px' }}>
                         <div style={{ flex: 1, paddingRight: '0.5rem' }}>
@@ -364,17 +1051,51 @@ export default function User() {
                           <span style={{ color: 'var(--primary)', fontSize: '0.85rem', fontWeight: 700 }}>{formatPrice(item.price * item.quantity)}</span>
                         </div>
                         
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', background: 'rgba(255,255,255,0.1)', padding: '0.2rem 0.4rem', borderRadius: '8px' }}>
-                          <button onClick={() => removeFromCart(item.id)} style={{ background: 'none', border: 'none', color: 'white', cursor: 'pointer', padding: '0.2rem' }}><Minus size={14} /></button>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', background: 'rgba(255,255,255,0.1)', padding: '0.2rem 0.4rem', borderRadius: '8px' }}>
+                          <button 
+                            onClick={() => removeFromCart(item.id)} 
+                            className="touch-target" 
+                            style={{ background: 'none', border: 'none', color: 'white', cursor: 'pointer', padding: '0.3rem' }}
+                            aria-label={`Decrease ${item.name} in cart`}
+                          >
+                            <Minus size={14} />
+                          </button>
                           <span style={{ fontWeight: 700, fontSize: '0.85rem', minWidth: '16px', textAlign: 'center' }}>{item.quantity}</span>
-                          <button onClick={() => addToCart(item)} style={{ background: 'none', border: 'none', color: 'white', cursor: 'pointer', padding: '0.2rem' }}><Plus size={14} /></button>
+                          <button 
+                            onClick={() => addToCart(item)} 
+                            className="touch-target" 
+                            style={{ background: 'none', border: 'none', color: 'white', cursor: 'pointer', padding: '0.3rem' }}
+                            aria-label={`Increase ${item.name} in cart`}
+                          >
+                            <Plus size={14} />
+                          </button>
                         </div>
                       </div>
                     ))}
                   </div>
 
+                  {/* Instruction Presets */}
+                  <div style={{ marginBottom: '1rem' }}>
+                    <div style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: '0.4rem' }}>
+                      QUICK KITCHEN PRESETS:
+                    </div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem' }}>
+                      {instructionPresets.map(preset => (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => addInstructionPreset(preset)}
+                          className={`preset-instruction-btn ${cartNotes.includes(preset) ? 'active' : ''}`}
+                        >
+                          {preset}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Chef Notes input */}
                   <div className="input-group" style={{ marginBottom: '1.25rem' }}>
-                    <label style={{ fontSize: '0.75rem' }}>Chef Notes (Optional)</label>
+                    <label style={{ fontSize: '0.75rem' }}>Custom Note for Kitchen</label>
                     <input 
                       type="text" 
                       className="input-field" 
@@ -394,7 +1115,7 @@ export default function User() {
 
                   <button 
                     onClick={handleOrder}
-                    className="btn btn-primary" 
+                    className="btn btn-primary touch-target" 
                     style={{ width: '100%' }}
                   >
                     <Send size={18} /> Place Order Now
@@ -440,7 +1161,7 @@ export default function User() {
                       </div>
 
                       {/* Visual Stepper */}
-                      <div className="order-stepper">
+                      <div className="order-stepper" aria-label={`Order status: ${order.status}`}>
                         {steps.map((st, idx) => (
                           <div key={st} className={`step-item ${idx <= currentStepIdx ? 'completed' : ''} ${idx === currentStepIdx ? 'active' : ''}`}>
                             <div className="step-circle">
@@ -468,103 +1189,18 @@ export default function User() {
               {!isTableClosed ? (
                 <button 
                   onClick={() => {
-                    if (!allDelivered) {
-                      showToast("All items must be 'Delivered' before requesting bill.", "warning");
-                      return;
-                    }
                     sound.playTap();
                     setIsTableClosed(true);
+                    setIsBillModalOpen(true);
                   }}
-                  className={`btn ${allDelivered ? 'btn-danger' : 'btn-secondary'}`}
-                  style={{ width: '100%', opacity: allDelivered ? 1 : 0.55 }}
-                  disabled={!allDelivered}
+                  className={`btn ${allDelivered ? 'btn-danger' : 'btn-secondary'} touch-target`}
+                  style={{ width: '100%' }}
+                  aria-label="Request bill and settle payment"
                 >
                   <CreditCard size={18} /> Request Bill & Pay ({formatPrice(tableTotalRaw)})
                 </button>
               ) : (
-                <div style={{ background: 'rgba(0,0,0,0.3)', padding: '1.25rem', borderRadius: '16px', border: '1px solid var(--glass-border)' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '1rem' }}>
-                    <CreditCard color="var(--success)" size={22} />
-                    <h4 style={{ margin: 0, fontSize: '1.2rem' }}>Split & Payment</h4>
-                  </div>
-
-                  {/* Split Bill Calculator */}
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem', marginBottom: '1.25rem' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>Split across guests:</span>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', background: 'rgba(255,255,255,0.1)', padding: '0.2rem 0.5rem', borderRadius: '8px' }}>
-                        <button onClick={() => { setSplitCount(Math.max(1, splitCount - 1)); sound.playTap(); }} style={{ background: 'none', border: 'none', color: 'white', cursor: 'pointer' }}><Minus size={14} /></button>
-                        <span style={{ fontWeight: 800, fontSize: '0.9rem', width: '20px', textAlign: 'center' }}>{splitCount}</span>
-                        <button onClick={() => { setSplitCount(splitCount + 1); sound.playTap(); }} style={{ background: 'none', border: 'none', color: 'white', cursor: 'pointer' }}><Plus size={14} /></button>
-                      </div>
-                    </div>
-
-                    {/* Tip percentage selector */}
-                    <div>
-                      <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)', display: 'block', marginBottom: '0.4rem' }}>Add Service Tip:</span>
-                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '0.4rem' }}>
-                        {[0, 5, 10, 15].map(pct => (
-                          <button
-                            key={pct}
-                            onClick={() => { setTipPercent(pct); sound.playTap(); }}
-                            style={{
-                              padding: '0.35rem',
-                              fontSize: '0.8rem',
-                              fontWeight: 700,
-                              borderRadius: '6px',
-                              border: '1px solid var(--glass-border)',
-                              background: tipPercent === pct ? 'var(--primary)' : 'rgba(255,255,255,0.05)',
-                              color: 'white',
-                              cursor: 'pointer'
-                            }}
-                          >
-                            {pct}%
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Summary Breakdown */}
-                  <div style={{ background: 'rgba(0,0,0,0.25)', padding: '0.85rem', borderRadius: '12px', marginBottom: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.4rem', fontSize: '0.85rem' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-muted)' }}>
-                      <span>Food Bill Subtotal:</span>
-                      <span>{formatPrice(tableTotalRaw)}</span>
-                    </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-muted)' }}>
-                      <span>Tip ({tipPercent}%):</span>
-                      <span>{formatPrice(tipAmount)}</span>
-                    </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 800, fontSize: '1rem', color: 'white', borderTop: '1px solid var(--glass-border)', paddingTop: '0.4rem' }}>
-                      <span>Grand Total:</span>
-                      <span className="text-gradient">{formatPrice(grandTotal)}</span>
-                    </div>
-                    {splitCount > 1 && (
-                      <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--accent)', fontWeight: 700, fontSize: '0.9rem', marginTop: '0.2rem' }}>
-                        <span>Per Person ({splitCount}x):</span>
-                        <span>{formatPrice(perPersonAmount)}</span>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* UPI / QR Payment */}
-                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.75rem' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', background: 'rgba(255,255,255,0.1)', padding: '0.5rem 0.85rem', borderRadius: '10px', width: '100%', justifyContent: 'space-between' }}>
-                      <span style={{ fontFamily: 'monospace', fontSize: '0.8rem', overflow: 'hidden', textOverflow: 'ellipsis' }}>{paymentDetails.paymentUrl}</span>
-                      <button onClick={handleCopy} style={{ background: 'none', border: 'none', color: 'var(--accent)', cursor: 'pointer', display: 'flex' }} title="Copy Payment Link">
-                        {copied ? <Check size={18} color="var(--success)" /> : <Copy size={18} />}
-                      </button>
-                    </div>
-
-                    {paymentDetails.qrImageUrl && (
-                      <img src={paymentDetails.qrImageUrl} alt="Payment QR" style={{ width: '140px', height: '140px', objectFit: 'contain', background: 'white', padding: '0.5rem', borderRadius: '12px' }} />
-                    )}
-
-                    <div className="btn btn-success" style={{ width: '100%', fontWeight: 800 }}>
-                      Pay {formatPrice(perPersonAmount)} {splitCount > 1 ? '/ Person' : ''}
-                    </div>
-                  </div>
-                </div>
+                renderBillingModule(false)
               )}
             </div>
           )}
@@ -573,38 +1209,236 @@ export default function User() {
 
       </div>
 
+      {/* Floating Call Waiter Button (Only shown when enabled by Admin) */}
+      {waiterCallEnabled && (
+        <button 
+          onClick={() => { setIsServiceModalOpen(true); sound.playTap(); }}
+          className="call-waiter-btn touch-target"
+          aria-label="Request Table Service"
+        >
+          <Bell size={18} />
+          <span>Call Waiter</span>
+        </button>
+      )}
+
       {/* Floating Mobile Cart Bar */}
       {cart.length > 0 && !isTableClosed && (
         <div className="mobile-cart-float-bar">
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
-            <div style={{ background: 'var(--primary)', color: 'white', padding: '0.3rem 0.65rem', borderRadius: '8px', fontSize: '0.85rem', fontWeight: 800 }}>
+            <div style={{ background: 'var(--primary)', color: 'var(--bg-darker)', padding: '0.35rem 0.75rem', borderRadius: '10px', fontSize: '0.9rem', fontWeight: 800 }}>
               {cartItemCount}
             </div>
             <div>
               <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Cart Total</div>
-              <div style={{ fontSize: '1rem', fontWeight: 800 }} className="text-gradient">{formatPrice(cartTotal)}</div>
+              <div style={{ fontSize: '1.05rem', fontWeight: 800 }} className="text-gradient">{formatPrice(cartTotal)}</div>
             </div>
           </div>
           <button 
             onClick={() => {
-              document.querySelector('.user-cart-sidebar')?.scrollIntoView({ behavior: 'smooth' });
+              setIsCartDrawerOpen(true);
               sound.playTap();
             }}
-            className="btn btn-primary"
-            style={{ padding: '0.45rem 0.95rem', fontSize: '0.85rem' }}
+            className="btn btn-primary touch-target"
+            style={{ padding: '0.45rem 1rem', fontSize: '0.875rem' }}
           >
-            View Cart & Order →
+            <ShoppingCart size={16} /> View Cart ({cartItemCount})
           </button>
+        </div>
+      )}
+
+      {/* Slide-over Mobile Cart Drawer */}
+      {isCartDrawerOpen && (
+        <div className="drawer-backdrop" onClick={() => setIsCartDrawerOpen(false)}>
+          <div 
+            className="drawer-panel" 
+            onClick={e => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="mobile-cart-title"
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem', borderBottom: '1px solid var(--glass-border)', paddingBottom: '0.75rem' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+                <ShoppingCart color="var(--primary)" size={22} />
+                <h3 id="mobile-cart-title" style={{ margin: 0, fontSize: '1.4rem' }}>Your Dining Cart</h3>
+              </div>
+              <button 
+                onClick={() => setIsCartDrawerOpen(false)}
+                className="btn btn-secondary btn-icon"
+                aria-label="Close cart drawer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            {cart.length === 0 ? (
+              <div style={{ textAlign: 'center', padding: '3rem 0', color: 'var(--text-muted)' }}>
+                <ShoppingCart size={48} style={{ opacity: 0.3, marginBottom: '1rem' }} />
+                <h4>Your cart is empty</h4>
+                <p style={{ fontSize: '0.85rem' }}>Browse the menu and add dishes.</p>
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', flex: 1 }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', overflowY: 'auto', flex: 1 }}>
+                  {cart.map(item => (
+                    <div key={item.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: 'rgba(0,0,0,0.25)', padding: '0.85rem', borderRadius: '12px' }}>
+                      <div style={{ flex: 1, paddingRight: '0.5rem' }}>
+                        <h5 style={{ margin: 0, fontSize: '1rem' }}>{item.name}</h5>
+                        <span style={{ color: 'var(--primary)', fontSize: '0.9rem', fontWeight: 700 }}>{formatPrice(item.price * item.quantity)}</span>
+                      </div>
+                      
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', background: 'rgba(255,255,255,0.1)', padding: '0.2rem 0.5rem', borderRadius: '10px' }}>
+                        <button 
+                          onClick={() => removeFromCart(item.id)} 
+                          className="touch-target" 
+                          style={{ background: 'none', border: 'none', color: 'white', cursor: 'pointer', padding: '0.4rem' }}
+                          aria-label={`Decrease ${item.name}`}
+                        >
+                          <Minus size={16} />
+                        </button>
+                        <span style={{ fontWeight: 800, fontSize: '0.95rem', minWidth: '18px', textAlign: 'center' }}>{item.quantity}</span>
+                        <button 
+                          onClick={() => addToCart(item)} 
+                          className="touch-target" 
+                          style={{ background: 'none', border: 'none', color: 'white', cursor: 'pointer', padding: '0.4rem' }}
+                          aria-label={`Increase ${item.name}`}
+                        >
+                          <Plus size={16} />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Instruction Presets */}
+                <div>
+                  <div style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: '0.4rem' }}>
+                    QUICK PRESETS:
+                  </div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem' }}>
+                    {instructionPresets.map(preset => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => addInstructionPreset(preset)}
+                        className={`preset-instruction-btn ${cartNotes.includes(preset) ? 'active' : ''}`}
+                      >
+                        {preset}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Chef Notes */}
+                <div className="input-group">
+                  <label style={{ fontSize: '0.8rem' }}>Kitchen Special Request</label>
+                  <input 
+                    type="text" 
+                    className="input-field" 
+                    placeholder="e.g. Extra napkins, sauce on side..." 
+                    value={cartNotes}
+                    onChange={e => setCartNotes(e.target.value)}
+                  />
+                </div>
+
+                {/* Subtotal & Order */}
+                <div style={{ borderTop: '1px solid var(--glass-border)', paddingTop: '1rem', marginTop: 'auto' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 800, fontSize: '1.35rem', marginBottom: '1rem' }}>
+                    <span>Subtotal:</span>
+                    <span className="text-gradient">{formatPrice(cartTotal)}</span>
+                  </div>
+                  <button 
+                    onClick={handleOrder}
+                    className="btn btn-primary touch-target" 
+                    style={{ width: '100%', padding: '0.85rem' }}
+                  >
+                    <Send size={18} /> Place Order ({cartItemCount} items)
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Call Waiter / Service Request Modal (Only shown when enabled) */}
+      {waiterCallEnabled && isServiceModalOpen && (
+        <div className="drawer-backdrop" style={{ justifyContent: 'center', alignItems: 'center' }} onClick={() => setIsServiceModalOpen(false)}>
+          <div 
+            className="glass glass-modal-mobile" 
+            style={{ maxWidth: '460px', width: '90%', padding: '2rem', display: 'flex', flexDirection: 'column', gap: '1.25rem' }} 
+            onClick={e => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="service-modal-title"
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <Bell size={22} color="var(--warning)" className="animate-bell-ring" />
+                <h3 id="service-modal-title" style={{ fontSize: '1.35rem', margin: 0 }}>Call Table Service</h3>
+              </div>
+              <button 
+                onClick={() => setIsServiceModalOpen(false)}
+                className="btn btn-secondary btn-icon"
+                aria-label="Close service dialog"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem', lineHeight: 1.5, margin: 0 }}>
+              Need assistance for Table <strong>{tableNo}</strong>? Select your request type and staff will be notified immediately.
+            </p>
+
+            <form onSubmit={handleServiceSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '0.5rem' }}>
+                {servicePresets.map(preset => (
+                  <button
+                    key={preset.title}
+                    type="button"
+                    onClick={() => { setServiceType(preset.title); sound.playTap(); }}
+                    className={`btn ${serviceType === preset.title ? 'btn-primary' : 'btn-secondary'} touch-target`}
+                    style={{ justifyContent: 'flex-start', gap: '0.75rem', padding: '0.65rem 1rem' }}
+                  >
+                    <span style={{ fontSize: '1.1rem' }}>{preset.icon}</span>
+                    <span style={{ fontWeight: 600 }}>{preset.title}</span>
+                  </button>
+                ))}
+              </div>
+
+              <div className="input-group">
+                <label style={{ fontSize: '0.8rem' }}>Additional Detail (Optional)</label>
+                <input 
+                  type="text" 
+                  className="input-field" 
+                  placeholder="e.g. 2 glasses of cold water..." 
+                  value={serviceNote}
+                  onChange={e => setServiceNote(e.target.value)}
+                />
+              </div>
+
+              <button type="submit" className="btn btn-primary touch-target" style={{ width: '100%', marginTop: '0.5rem' }}>
+                <Bell size={16} /> Notify Dining Staff
+              </button>
+            </form>
+          </div>
         </div>
       )}
 
       {/* Item Detail Modal */}
       {selectedItemModal && (
-        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', backdropFilter: 'blur(8px)', zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1.5rem' }}>
-          <div className="glass" style={{ maxWidth: '500px', width: '100%', overflow: 'hidden', position: 'relative' }}>
+        <div className="drawer-backdrop" style={{ justifyContent: 'center', alignItems: 'center' }} onClick={() => setSelectedItemModal(null)}>
+          <div 
+            className="glass glass-modal-mobile" 
+            style={{ maxWidth: '500px', width: '90%', overflow: 'hidden', position: 'relative' }}
+            onClick={e => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="item-modal-title"
+          >
             <button 
               onClick={() => { setSelectedItemModal(null); sound.playTap(); }}
-              style={{ position: 'absolute', top: '1rem', right: '1rem', background: 'rgba(0,0,0,0.5)', border: 'none', color: 'white', borderRadius: '50%', padding: '0.5rem', cursor: 'pointer', zIndex: 10 }}
+              style={{ position: 'absolute', top: '1rem', right: '1rem', background: 'rgba(0,0,0,0.6)', border: 'none', color: 'white', borderRadius: '50%', padding: '0.5rem', cursor: 'pointer', zIndex: 10 }}
+              aria-label="Close details modal"
             >
               <X size={20} />
             </button>
@@ -615,17 +1449,18 @@ export default function User() {
 
             <div style={{ padding: '1.75rem' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '0.75rem' }}>
-                <h3 style={{ fontSize: '1.5rem', margin: 0 }}>{selectedItemModal.name}</h3>
+                <h3 id="item-modal-title" style={{ fontSize: '1.5rem', margin: 0 }}>{selectedItemModal.name}</h3>
                 <span className="text-gradient" style={{ fontSize: '1.4rem', fontWeight: 800 }}>{formatPrice(selectedItemModal.price)}</span>
               </div>
 
-              <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1rem' }}>
+              <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1rem', flexWrap: 'wrap' }}>
                 {selectedItemModal.isVeg ? (
                   <span className="dietary-chip dietary-veg">🌱 Vegetarian</span>
                 ) : (
                   <span className="dietary-chip dietary-nonveg">🥩 Non-Vegetarian</span>
                 )}
                 {selectedItemModal.isSpicy && <span className="dietary-chip dietary-nonveg">🌶️ Spicy</span>}
+                {selectedItemModal.isGF && <span className="allergen-tag allergen-tag-gf">🌾 Gluten-Free</span>}
                 <span className="badge badge-preparing"><Clock size={12} /> {selectedItemModal.prepTime || 10} min prep</span>
               </div>
 
@@ -638,7 +1473,7 @@ export default function User() {
                   addToCart(selectedItemModal);
                   setSelectedItemModal(null);
                 }}
-                className="btn btn-primary"
+                className="btn btn-primary touch-target"
                 style={{ width: '100%' }}
               >
                 <Plus size={18} /> Add to Cart ({formatPrice(selectedItemModal.price)})
@@ -648,6 +1483,39 @@ export default function User() {
         </div>
       )}
 
+      {/* Dedicated Luxury Dining Bill & Settlement Modal */}
+      {isBillModalOpen && (
+        <div className="modal-backdrop" onClick={() => setIsBillModalOpen(false)}>
+          <div 
+            className="modal-content glass-modal-mobile" 
+            onClick={e => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="bill-settlement-modal-title"
+            style={{ maxWidth: '560px', width: '100%', maxHeight: '92vh', overflowY: 'auto', padding: '1.5rem', borderRadius: '18px' }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem', borderBottom: '1px solid var(--glass-border)', paddingBottom: '0.75rem' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <CreditCard color="var(--primary)" size={22} />
+                <h3 id="bill-settlement-modal-title" style={{ margin: 0, fontSize: '1.3rem' }}>Table {tableNo} Bill</h3>
+              </div>
+              <button 
+                onClick={() => setIsBillModalOpen(false)}
+                className="touch-target"
+                style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', padding: '0.3rem' }}
+                aria-label="Close bill modal"
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            {/* Render Full Billing Content */}
+            {renderBillingModule(true)}
+          </div>
+        </div>
+      )}
+
     </div>
   );
 }
+

@@ -1,11 +1,13 @@
 import { useState } from 'react';
-import { useMenu, useTables, useOrders, usePaymentDetails, useCurrency } from '../hooks/useStore';
-import { Plus, Trash2, Home, QrCode, Save, Edit, Clock, DollarSign, TrendingUp, Users, RefreshCw, Sparkles, Search, Lock, KeyRound, LogOut, ShieldCheck, Upload, Link2, X, ChefHat } from 'lucide-react';
+import { useMenu, useTables, useOrders, usePaymentDetails, useCurrency, useServiceRequests, useRestaurantSettings } from '../hooks/useStore';
+import { Plus, Trash2, Home, QrCode, Save, Edit, Clock, DollarSign, TrendingUp, Users, RefreshCw, Sparkles, Search, Lock, KeyRound, LogOut, ShieldCheck, Upload, Link2, X, ChefHat, Receipt, Phone, Mail, MessageSquare, Printer, Copy, Check, Share2, FileText, FileDown, Bell, ToggleLeft, ToggleRight, Power } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { QRCodeCanvas } from 'qrcode.react';
 import { showToast } from '../utils/toast';
 import { sound } from '../utils/sound';
 import { compressImageFile } from '../utils/imageUtils';
+import { generateReceiptText, sendViaWhatsApp, sendViaSMS, sendViaEmail, printReceipt } from '../utils/receiptUtils';
+import { downloadPdfInvoice, sendPdfToEmail, sharePdfInvoice } from '../utils/pdfReceiptUtils';
 
 export default function Admin() {
   const { menu, addMenuItem, removeMenuItem, updateMenuItem, toggleStockStatus } = useMenu();
@@ -13,6 +15,9 @@ export default function Admin() {
   const { orders, clearTable } = useOrders();
   const { paymentDetails, updatePaymentDetails } = usePaymentDetails();
   const { currency, setCurrency, formatPrice } = useCurrency();
+  const { requests, resolveServiceRequest } = useServiceRequests();
+  const { waiterCallEnabled, toggleWaiterCall } = useRestaurantSettings();
+  const pendingRequests = requests.filter(r => r.status === 'pending');
   
   // Security Authentication State
   const [isAuthenticated, setIsAuthenticated] = useState(() => sessionStorage.getItem('aura_admin_authenticated') === 'true');
@@ -22,6 +27,13 @@ export default function Admin() {
   const [newPin, setNewPin] = useState('');
   const [kitchenPin, setKitchenPin] = useState(() => localStorage.getItem('aura_kitchen_pin') || '1234');
   const [newKitchenPin, setNewKitchenPin] = useState('');
+
+  // Receipt Modal State in Admin
+  const [receiptModalOrder, setReceiptModalOrder] = useState(null);
+  const [adminReceiptPhone, setAdminReceiptPhone] = useState('');
+  const [adminReceiptEmail, setAdminReceiptEmail] = useState('');
+  const [adminReceiptTab, setAdminReceiptTab] = useState('phone'); // 'phone' | 'email'
+  const [adminReceiptCopied, setAdminReceiptCopied] = useState(false);
 
   const [newItem, setNewItem] = useState({ 
     name: '', 
@@ -42,6 +54,7 @@ export default function Admin() {
   const [activeTab, setActiveTab] = useState('menu'); // 'menu', 'tables', 'orders', 'payment'
   const [searchQuery, setSearchQuery] = useState('');
   const [imageSourceType, setImageSourceType] = useState('file'); // 'file' or 'url'
+
 
   // Handle Admin Passcode Login
   const handlePinSubmit = (e) => {
@@ -301,8 +314,68 @@ export default function Admin() {
         </div>
       </div>
 
+      {/* Live Table Service / Waiter Calls Banner & Control in Admin */}
+      <div className="glass" style={{ padding: '1.25rem 1.5rem', marginBottom: '2rem', borderLeft: waiterCallEnabled ? '4px solid var(--warning)' : '4px solid var(--text-dim)', background: waiterCallEnabled ? 'rgba(234, 179, 8, 0.08)' : 'rgba(255, 255, 255, 0.03)' }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: pendingRequests.length > 0 ? '0.75rem' : '0', flexWrap: 'wrap', gap: '0.75rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+            <Bell size={20} color={waiterCallEnabled ? "var(--warning)" : "var(--text-muted)"} className={pendingRequests.length > 0 ? "animate-bell-ring" : ""} />
+            <div>
+              <h4 style={{ margin: 0, fontSize: '1.15rem', color: waiterCallEnabled ? 'var(--warning)' : 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                Table Service & Waiter Calls
+                <span className="badge" style={{ background: waiterCallEnabled ? 'rgba(34, 197, 94, 0.2)' : 'rgba(239, 68, 68, 0.2)', color: waiterCallEnabled ? 'var(--success)' : 'var(--danger)', fontSize: '0.75rem', padding: '0.2rem 0.6rem' }}>
+                  {waiterCallEnabled ? '● ENABLED ON TABLES' : '○ DISABLED ON TABLES'}
+                </span>
+              </h4>
+              <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                {waiterCallEnabled ? `${pendingRequests.length} active pending service calls from dining guests.` : 'Customer Call Waiter button is currently disabled.'}
+              </span>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            <button
+              onClick={() => {
+                const nextVal = toggleWaiterCall();
+                sound.playTap();
+                showToast(nextVal ? 'Table Waiter Call feature ENABLED for guests' : 'Table Waiter Call feature DISABLED for guests', nextVal ? 'success' : 'warning');
+              }}
+              className={`btn ${waiterCallEnabled ? 'btn-primary' : 'btn-secondary'} touch-target`}
+              style={{ padding: '0.45rem 1rem', fontSize: '0.85rem', gap: '0.4rem' }}
+              title="Toggle customer Call Waiter button visibility"
+            >
+              <Power size={15} />
+              <span>{waiterCallEnabled ? 'Disable Waiter Calls' : 'Enable Waiter Calls'}</span>
+            </button>
+          </div>
+        </div>
+
+        {pendingRequests.length > 0 && (
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '0.75rem', marginTop: '0.75rem' }}>
+            {pendingRequests.map(req => (
+              <div key={req.id} style={{ background: 'rgba(0,0,0,0.3)', padding: '0.75rem 1rem', borderRadius: '12px', border: '1px solid var(--glass-border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem' }}>
+                <div>
+                  <div style={{ fontWeight: 800, fontSize: '1.05rem' }}>Table {req.tableNo} - <span style={{ color: 'var(--warning)' }}>{req.requestType}</span></div>
+                  {req.customNote && <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>"{req.customNote}"</div>}
+                  <span style={{ fontSize: '0.72rem', color: 'var(--text-dim)' }}>
+                    {new Date(req.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                  </span>
+                </div>
+                <button
+                  onClick={() => { resolveServiceRequest(req.id); showToast(`Table ${req.tableNo} request marked resolved!`, 'success'); }}
+                  className="btn btn-success touch-target"
+                  style={{ padding: '0.4rem 0.75rem', fontSize: '0.8rem', flexShrink: 0 }}
+                  aria-label={`Mark Table ${req.tableNo} request resolved`}
+                >
+                  <Check size={14} /> Resolved
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
       {/* Tabs Bar */}
-      <div style={{ display: 'flex', gap: '0.75rem', marginBottom: '2rem', flexWrap: 'wrap' }}>
+      <div className="admin-tabs-bar" style={{ display: 'flex', gap: '0.75rem', marginBottom: '2rem', flexWrap: 'wrap' }}>
         {[
           { id: 'menu', label: 'Menu Catalog Manager' },
           { id: 'tables', label: 'Table & QR Studio' },
@@ -311,7 +384,7 @@ export default function Admin() {
         ].map(tab => (
           <button 
             key={tab.id}
-            className={`btn ${activeTab === tab.id ? 'btn-primary' : 'btn-secondary'}`}
+            className={`btn ${activeTab === tab.id ? 'btn-primary' : 'btn-secondary'} touch-target`}
             onClick={() => { setActiveTab(tab.id); sound.playTap(); }}
           >
             {tab.label}
@@ -382,6 +455,7 @@ export default function Admin() {
                   <option value="Sides">Sides</option>
                   <option value="Drinks">Drinks</option>
                   <option value="Desserts">Desserts</option>
+                  <option value="Combos">Combos</option>
                 </select>
               </div>
 
@@ -780,7 +854,7 @@ export default function Admin() {
       {/* TAB 3: FINANCIAL ORDERS LOG */}
       {activeTab === 'orders' && (
         <div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem', flexWrap: 'wrap', gap: '0.75rem' }}>
             <h3 style={{ margin: 0 }}>Financial Transaction Logs</h3>
             <span style={{ fontSize: '1.25rem', fontWeight: 800 }} className="text-gradient">Total Delivered Revenue: {formatPrice(totalRevenue)}</span>
           </div>
@@ -793,7 +867,7 @@ export default function Admin() {
             ) : (
               orders.map(order => (
                 <div key={order.id} className="glass-panel" style={{ padding: '1.25rem 1.5rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
-                  <div>
+                  <div style={{ flex: 1, minWidth: '240px' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '0.35rem' }}>
                       <h4 style={{ fontSize: '1.2rem', margin: 0 }}>Table {order.tableNo}</h4>
                       <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>ID #{order.id}</span>
@@ -804,9 +878,25 @@ export default function Admin() {
                     </div>
                   </div>
 
-                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '0.4rem' }}>
-                    <span style={{ fontSize: '1.35rem', fontWeight: 800 }} className="text-gradient">{formatPrice(order.total)}</span>
-                    <span className={`badge badge-${order.status}`} style={{ textTransform: 'capitalize' }}>{order.status}</span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
+                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '0.4rem' }}>
+                      <span style={{ fontSize: '1.35rem', fontWeight: 800 }} className="text-gradient">{formatPrice(order.total)}</span>
+                      <span className={`badge badge-${order.status}`} style={{ textTransform: 'capitalize' }}>{order.status}</span>
+                    </div>
+
+                    <button
+                      onClick={() => {
+                        setReceiptModalOrder(order);
+                        sound.playTap();
+                      }}
+                      className="btn btn-secondary touch-target"
+                      style={{ padding: '0.5rem 0.85rem', fontSize: '0.82rem', gap: '0.4rem' }}
+                      title="Send digital bill or print receipt"
+                      aria-label={`Send bill receipt for Table ${order.tableNo}`}
+                    >
+                      <Receipt size={16} color="var(--primary)" />
+                      <span>Send / Print Bill</span>
+                    </button>
                   </div>
                 </div>
               ))
@@ -994,10 +1084,363 @@ export default function Admin() {
             </form>
           </div>
 
+          {/* Table Service & Dining Feature Settings */}
+          <div className="glass" style={{ padding: '2rem', height: 'fit-content' }}>
+            <h3 style={{ marginBottom: '1rem', color: 'var(--warning)', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <Bell size={20} /> Table Service & Waiter Calls
+            </h3>
+            <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem', lineHeight: 1.5, marginBottom: '1.5rem' }}>
+              Enable or disable the instant "Call Waiter" and table assistance feature on the customer dining menu.
+            </p>
+
+            <div style={{ background: 'rgba(0,0,0,0.25)', padding: '1.25rem', borderRadius: '14px', border: '1px solid var(--glass-border)', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
+                <div>
+                  <div style={{ fontWeight: 800, fontSize: '1rem' }}>Customer "Call Waiter" Button</div>
+                  <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginTop: '2px' }}>
+                    {waiterCallEnabled 
+                      ? 'Enabled: Guests see floating & header Call Waiter buttons on their phones.'
+                      : 'Disabled: Call Waiter button is hidden on guest menus (ideal for buffet or self-service).'}
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextVal = toggleWaiterCall();
+                    sound.playTap();
+                    showToast(nextVal ? 'Table Waiter Call feature ENABLED' : 'Table Waiter Call feature DISABLED', nextVal ? 'success' : 'warning');
+                  }}
+                  className={`btn ${waiterCallEnabled ? 'btn-primary' : 'btn-secondary'} touch-target`}
+                  style={{ padding: '0.5rem 1.25rem', fontSize: '0.875rem', fontWeight: 700 }}
+                  aria-pressed={waiterCallEnabled}
+                >
+                  {waiterCallEnabled ? 'ENABLED (ACTIVE)' : 'DISABLED (OFF)'}
+                </button>
+              </div>
+
+              <div style={{ borderTop: '1px solid var(--glass-border)', paddingTop: '0.75rem', fontSize: '0.78rem', color: 'var(--text-dim)', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                <Sparkles size={14} color="var(--primary)" />
+                Changes take effect instantly on all active guest table screens.
+              </div>
+            </div>
+          </div>
 
         </div>
       )}
 
+      {/* ADMIN SEND DIGITAL RECEIPT MODAL */}
+      {receiptModalOrder && (() => {
+        const orderReceiptText = generateReceiptText({
+          restaurantName: paymentDetails.name || 'Aura Dining & Lounge',
+          tableNo: receiptModalOrder.tableNo,
+          items: receiptModalOrder.items,
+          subtotal: receiptModalOrder.total,
+          tipPercent: 0,
+          tipAmount: 0,
+          grandTotal: receiptModalOrder.total,
+          splitCount: 1,
+          currency,
+          orderId: receiptModalOrder.id,
+          date: new Date(receiptModalOrder.timestamp).toLocaleString(),
+          paymentUrl: paymentDetails.paymentUrl
+        });
+
+        const handleAdminSendWhatsApp = () => {
+          if (!adminReceiptPhone.trim()) {
+            showToast('Please enter customer phone number.', 'warning');
+            return;
+          }
+          sound.playTap();
+          sendViaWhatsApp(adminReceiptPhone, orderReceiptText);
+          showToast(`WhatsApp receipt sent for Table ${receiptModalOrder.tableNo}!`, 'success');
+        };
+
+        const handleAdminSendSMS = () => {
+          if (!adminReceiptPhone.trim()) {
+            showToast('Please enter customer phone number.', 'warning');
+            return;
+          }
+          sound.playTap();
+          sendViaSMS(adminReceiptPhone, orderReceiptText);
+          showToast(`SMS receipt prepared for Table ${receiptModalOrder.tableNo}!`, 'success');
+        };
+
+        const getAdminOrderData = () => ({
+          restaurantName: paymentDetails.name || 'Aura Dining & Lounge',
+          tableNo: receiptModalOrder.tableNo,
+          items: receiptModalOrder.items,
+          subtotal: receiptModalOrder.total,
+          tipPercent: 0,
+          tipAmount: 0,
+          grandTotal: receiptModalOrder.total,
+          splitCount: 1,
+          currency,
+          orderId: receiptModalOrder.id,
+          date: new Date(receiptModalOrder.timestamp).toLocaleString(),
+          paymentMode: 'Cash / Terminal'
+        });
+
+        const handleAdminDownloadPdf = () => {
+          try {
+            sound.playTap();
+            const fileName = downloadPdfInvoice(getAdminOrderData());
+            showToast(`Downloaded PDF Tax Invoice: ${fileName}`, 'success');
+          } catch (err) {
+            console.error(err);
+            showToast('Could not generate PDF invoice.', 'error');
+          }
+        };
+
+        const handleAdminSharePdf = async () => {
+          try {
+            sound.playTap();
+            const res = await sharePdfInvoice(getAdminOrderData());
+            if (res.method === 'native-file') {
+              showToast('PDF Tax Invoice shared successfully!', 'success');
+            } else if (res.method === 'native-text-download') {
+              showToast(`PDF invoice downloaded (${res.fileName}) & share opened!`, 'success');
+            } else if (res.method === 'download') {
+              showToast(`PDF invoice downloaded: ${res.fileName}`, 'success');
+            }
+          } catch (err) {
+            console.error(err);
+            showToast('Could not share PDF.', 'error');
+          }
+        };
+
+        const handleAdminSendEmail = (provider = 'gmail') => {
+          if (!adminReceiptEmail.trim() || !adminReceiptEmail.includes('@')) {
+            showToast('Please enter a valid email address.', 'warning');
+            return;
+          }
+          sound.playTap();
+          try {
+            const fileName = sendPdfToEmail(adminReceiptEmail, getAdminOrderData(), provider);
+            const providerLabel = provider === 'gmail' ? 'Gmail Web' : provider === 'outlook' ? 'Outlook Web' : 'Mail App';
+            showToast(`Official PDF bill (${fileName}) downloaded & opened in ${providerLabel}!`, 'success');
+          } catch (err) {
+            sendViaEmail(adminReceiptEmail, orderReceiptText, receiptModalOrder.tableNo, provider);
+            showToast(`Opening bill receipt in ${provider}!`, 'success');
+          }
+        };
+
+        const handleAdminCopy = () => {
+          navigator.clipboard.writeText(orderReceiptText);
+          setAdminReceiptCopied(true);
+          sound.playTap();
+          showToast('Receipt copied to clipboard!', 'success');
+          setTimeout(() => setAdminReceiptCopied(false), 2000);
+        };
+
+        const handleAdminPrint = () => {
+          sound.playTap();
+          printReceipt(orderReceiptText, paymentDetails.name);
+        };
+
+        return (
+          <div className="drawer-backdrop" style={{ justifyContent: 'center', alignItems: 'center' }} onClick={() => setReceiptModalOrder(null)}>
+            <div 
+              className="glass" 
+              style={{ maxWidth: '480px', width: '92%', padding: '1.75rem', display: 'flex', flexDirection: 'column', gap: '1.25rem' }} 
+              onClick={e => e.stopPropagation()}
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="admin-receipt-modal-title"
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--glass-border)', paddingBottom: '0.75rem' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                  <Receipt size={22} color="var(--primary)" />
+                  <h3 id="admin-receipt-modal-title" style={{ margin: 0, fontSize: '1.3rem' }}>
+                    Send Bill — Table {receiptModalOrder.tableNo}
+                  </h3>
+                </div>
+                <button 
+                  onClick={() => setReceiptModalOrder(null)}
+                  className="btn btn-secondary btn-icon"
+                  aria-label="Close receipt dialog"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              {/* Order Quick Summary */}
+              <div style={{ background: 'rgba(0,0,0,0.25)', padding: '0.75rem 1rem', borderRadius: '10px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <div>
+                  <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Order ID: #{receiptModalOrder.id}</span>
+                  <div style={{ fontSize: '0.85rem', fontWeight: 600 }}>{receiptModalOrder.items.length} items</div>
+                </div>
+                <div style={{ fontSize: '1.35rem', fontWeight: 800 }} className="text-gradient">
+                  {formatPrice(receiptModalOrder.total)}
+                </div>
+              </div>
+
+              {/* Primary Direct PDF Share Action */}
+              <button
+                type="button"
+                onClick={handleAdminSharePdf}
+                className="btn btn-primary touch-target"
+                style={{ width: '100%', padding: '0.65rem 1rem', fontSize: '0.9rem', fontWeight: 800, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem', background: 'linear-gradient(135deg, var(--primary), var(--secondary))', color: 'var(--bg-darker)', boxShadow: '0 4px 15px var(--primary-glow)' }}
+                title="Share official PDF Invoice directly to WhatsApp, AirDrop, Telegram, or other apps"
+              >
+                <Share2 size={17} />
+                <span>Share Bill as PDF</span>
+              </button>
+
+              {/* Mode Selector Tabs */}
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.35rem', background: 'rgba(0,0,0,0.3)', padding: '0.25rem', borderRadius: '10px' }}>
+                <button
+                  type="button"
+                  onClick={() => { setAdminReceiptTab('phone'); sound.playTap(); }}
+                  className={`touch-target ${adminReceiptTab === 'phone' ? 'btn btn-primary' : 'btn btn-secondary'}`}
+                  style={{ padding: '0.4rem 0.6rem', fontSize: '0.8rem', gap: '0.35rem' }}
+                >
+                  <Phone size={14} /> Mobile (WhatsApp/SMS)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setAdminReceiptTab('email'); sound.playTap(); }}
+                  className={`touch-target ${adminReceiptTab === 'email' ? 'btn btn-primary' : 'btn btn-secondary'}`}
+                  style={{ padding: '0.4rem 0.6rem', fontSize: '0.8rem', gap: '0.35rem' }}
+                >
+                  <Mail size={14} /> Email ID
+                </button>
+              </div>
+
+              {/* Phone Sender */}
+              {adminReceiptTab === 'phone' ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+                  <div className="input-group">
+                    <label style={{ fontSize: '0.75rem' }}>Customer Mobile Number</label>
+                    <div style={{ position: 'relative' }}>
+                      <Phone size={16} color="var(--text-muted)" style={{ position: 'absolute', left: '0.85rem', top: '50%', transform: 'translateY(-50%)' }} />
+                      <input
+                        type="tel"
+                        className="input-field"
+                        style={{ paddingLeft: '2.5rem', fontSize: '0.85rem' }}
+                        placeholder="e.g. 9876543210 or +91..."
+                        value={adminReceiptPhone}
+                        onChange={e => setAdminReceiptPhone(e.target.value)}
+                      />
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem' }}>
+                    <button
+                      type="button"
+                      onClick={handleAdminSendWhatsApp}
+                      className="btn btn-outline touch-target"
+                      style={{ borderColor: 'var(--success)', color: 'var(--success)', padding: '0.5rem', fontSize: '0.8rem', gap: '0.4rem' }}
+                    >
+                      <MessageSquare size={15} /> Send WhatsApp
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleAdminSendSMS}
+                      className="btn btn-secondary touch-target"
+                      style={{ padding: '0.5rem', fontSize: '0.8rem', gap: '0.4rem' }}
+                    >
+                      <Phone size={15} /> Send SMS
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                /* Email Sender */
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+                  <div className="input-group">
+                    <label style={{ fontSize: '0.75rem' }}>Customer Email Address</label>
+                    <div style={{ position: 'relative' }}>
+                      <Mail size={16} color="var(--text-muted)" style={{ position: 'absolute', left: '0.85rem', top: '50%', transform: 'translateY(-50%)' }} />
+                      <input
+                        type="email"
+                        className="input-field"
+                        style={{ paddingLeft: '2.5rem', fontSize: '0.85rem' }}
+                        placeholder="e.g. customer@example.com"
+                        value={adminReceiptEmail}
+                        onChange={e => setAdminReceiptEmail(e.target.value)}
+                      />
+                    </div>
+                  </div>
+
+                    <div style={{ background: 'rgba(224, 168, 77, 0.1)', border: '1px solid rgba(224, 168, 77, 0.3)', padding: '0.5rem 0.75rem', borderRadius: '8px', fontSize: '0.78rem', color: 'var(--primary)' }}>
+                      📄 Generates official itemized <strong>PDF Tax Invoice</strong> for customer's email.
+                    </div>
+
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+                      <button
+                        type="button"
+                        onClick={() => handleAdminSendEmail('gmail')}
+                        className="btn btn-primary touch-target"
+                        style={{ width: '100%', padding: '0.6rem', fontSize: '0.85rem', gap: '0.45rem', background: '#ea4335', borderColor: '#ea4335', color: '#fff' }}
+                        title="Generate PDF & open pre-filled bill in Gmail web composer"
+                      >
+                        <Mail size={16} /> Send PDF Bill to Gmail
+                      </button>
+
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.45rem' }}>
+                        <button
+                          type="button"
+                          onClick={() => handleAdminSendEmail('mailto')}
+                          className="btn btn-secondary touch-target"
+                          style={{ padding: '0.45rem', fontSize: '0.78rem', gap: '0.35rem' }}
+                          title="Generate PDF & open system default mail application"
+                        >
+                          <Mail size={14} /> Mail App
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleAdminSendEmail('outlook')}
+                          className="btn btn-secondary touch-target"
+                          style={{ padding: '0.45rem', fontSize: '0.78rem', gap: '0.35rem' }}
+                          title="Generate PDF & open in Outlook web composer"
+                        >
+                          <Mail size={14} /> Outlook Web
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+              {/* Utility Download PDF, Print & Copy */}
+              <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr 1fr', gap: '0.4rem' }}>
+                <button
+                  type="button"
+                  onClick={handleAdminDownloadPdf}
+                  className="btn btn-primary touch-target"
+                  style={{ padding: '0.4rem', fontSize: '0.76rem', gap: '0.3rem', background: 'rgba(224, 168, 77, 0.2)', borderColor: 'var(--primary)', color: 'var(--primary)' }}
+                  title="Download official PDF Tax Invoice"
+                >
+                  <FileDown size={14} /> Download PDF
+                </button>
+                <button
+                  type="button"
+                  onClick={handleAdminPrint}
+                  className="btn btn-secondary touch-target"
+                  style={{ padding: '0.4rem', fontSize: '0.76rem', gap: '0.3rem' }}
+                >
+                  <Printer size={14} /> Print
+                </button>
+                <button
+                  type="button"
+                  onClick={handleAdminCopy}
+                  className="btn btn-secondary touch-target"
+                  style={{ padding: '0.4rem', fontSize: '0.76rem', gap: '0.3rem' }}
+                >
+                  {adminReceiptCopied ? <Check size={14} color="var(--success)" /> : <Copy size={14} />}
+                  {adminReceiptCopied ? 'Copied!' : 'Copy'}
+                </button>
+              </div>
+
+              {/* Preview */}
+              <div style={{ background: '#000', color: '#10b981', padding: '0.75rem', borderRadius: '8px', fontFamily: 'monospace', fontSize: '0.72rem', whiteSpace: 'pre-wrap', lineHeight: 1.3, maxHeight: '160px', overflowY: 'auto', border: '1px solid var(--glass-border)' }}>
+                {orderReceiptText}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
     </div>
   );
 }
+

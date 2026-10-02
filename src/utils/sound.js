@@ -1,8 +1,9 @@
-// Web Audio API Sound Synthesizer for UI feedback
+// Web Audio API Sound Synthesizer & Haptic Engine for UI feedback
 
 class SoundSystem {
   constructor() {
     this.muted = localStorage.getItem('aura_sound_muted') === 'true';
+    this.hapticsEnabled = localStorage.getItem('aura_haptics_enabled') !== 'false';
   }
 
   isMuted() {
@@ -14,6 +15,32 @@ class SoundSystem {
     localStorage.setItem('aura_sound_muted', this.muted);
     window.dispatchEvent(new CustomEvent('sound_mute_changed', { detail: { muted: this.muted } }));
     return this.muted;
+  }
+
+  isHapticsEnabled() {
+    return this.hapticsEnabled;
+  }
+
+  toggleHaptics() {
+    this.hapticsEnabled = !this.hapticsEnabled;
+    localStorage.setItem('aura_haptics_enabled', this.hapticsEnabled);
+    return this.hapticsEnabled;
+  }
+
+  vibrate(pattern = 15) {
+    if (!this.hapticsEnabled) return;
+    try {
+      if (typeof navigator !== 'undefined' && navigator.vibrate) {
+        navigator.vibrate(pattern);
+      }
+    } catch (e) {}
+  }
+
+  announce(message) {
+    const announcer = document.getElementById('a11y-live-announcer');
+    if (announcer) {
+      announcer.textContent = message;
+    }
   }
 
   getAudioContext() {
@@ -30,6 +57,7 @@ class SoundSystem {
   }
 
   playTap() {
+    this.vibrate(15);
     if (this.muted) return;
     try {
       const ctx = this.getAudioContext();
@@ -54,6 +82,7 @@ class SoundSystem {
   }
 
   playOrderPlaced() {
+    this.vibrate([30, 40, 60]);
     if (this.muted) return;
     try {
       const ctx = this.getAudioContext();
@@ -83,6 +112,7 @@ class SoundSystem {
   }
 
   playKitchenAlert() {
+    this.vibrate([50, 50, 50]);
     if (this.muted) return;
     try {
       const ctx = this.getAudioContext();
@@ -112,3 +142,4 @@ class SoundSystem {
 }
 
 export const sound = new SoundSystem();
+

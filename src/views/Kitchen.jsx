@@ -1,5 +1,5 @@
-import { useOrders, useTables } from '../hooks/useStore';
-import { Clock, CheckCircle, ChefHat, Play, Home, CheckSquare, Square, AlertCircle, Filter, Sparkles, Bell, Lock, KeyRound, LogOut, ShieldCheck, Users } from 'lucide-react';
+import { useOrders, useTables, useServiceRequests } from '../hooks/useStore';
+import { Clock, CheckCircle, ChefHat, Play, Home, CheckSquare, Square, AlertCircle, Filter, Sparkles, Bell, Lock, KeyRound, LogOut, ShieldCheck, Users, Check, Flame } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useState, useEffect } from 'react';
 import { sound } from '../utils/sound';
@@ -8,9 +8,12 @@ import { showToast } from '../utils/toast';
 export default function Kitchen() {
   const { orders, updateOrderStatus } = useOrders();
   const { tables } = useTables();
+  const { requests, resolveServiceRequest } = useServiceRequests();
   const [now, setNow] = useState(Date.now());
   const [statusFilter, setStatusFilter] = useState('active'); // 'active', 'pending', 'preparing', 'ready', 'delivered'
   const [checkedItems, setCheckedItems] = useState({}); // { `${orderId}-${itemIdx}`: boolean }
+
+  const pendingRequests = requests.filter(r => r.status === 'pending');
 
   // Security Authentication State
   const [isAuthenticated, setIsAuthenticated] = useState(() => sessionStorage.getItem('aura_kitchen_authenticated') === 'true');
@@ -102,7 +105,7 @@ export default function Kitchen() {
                 <input 
                   type="password" 
                   maxLength="6"
-                  className="input-field" 
+                  className="input-field touch-target" 
                   style={{ paddingLeft: '2.8rem', fontSize: '1.2rem', letterSpacing: '0.2em', textAlign: 'center' }}
                   placeholder="••••"
                   value={pinInput}
@@ -114,7 +117,7 @@ export default function Kitchen() {
               {pinError && <span style={{ color: 'var(--danger)', fontSize: '0.8rem', marginTop: '0.4rem', display: 'block' }}>Incorrect passcode PIN code. Please try again.</span>}
             </div>
 
-            <button type="submit" className="btn btn-primary" style={{ width: '100%', padding: '0.85rem', background: 'linear-gradient(135deg, var(--accent), var(--primary))' }}>
+            <button type="submit" className="btn btn-primary touch-target" style={{ width: '100%', padding: '0.85rem', background: 'linear-gradient(135deg, var(--accent), var(--primary))' }}>
               <Lock size={18} /> Unlock Kitchen Display
             </button>
           </form>
@@ -133,7 +136,7 @@ export default function Kitchen() {
     <div className="container animate-fade-in" style={{ paddingBottom: '4rem' }}>
       
       {/* Header Banner */}
-      <div className="glass" style={{ padding: '1.5rem 2rem', marginBottom: '2rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
+      <div className="glass" style={{ padding: '1.5rem 2rem', marginBottom: '1.5rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
         <div>
           <span style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--accent)', letterSpacing: '0.05em', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
             <ChefHat size={16} /> LIVE KITCHEN DISPLAY SYSTEM (KDS)
@@ -154,7 +157,7 @@ export default function Kitchen() {
               <button
                 key={f.id}
                 onClick={() => { setStatusFilter(f.id); sound.playTap(); }}
-                className={`category-pill ${statusFilter === f.id ? 'active' : ''}`}
+                className={`category-pill touch-target ${statusFilter === f.id ? 'active' : ''}`}
                 style={{ padding: '0.45rem 0.9rem', fontSize: '0.85rem' }}
               >
                 {f.label}
@@ -164,14 +167,50 @@ export default function Kitchen() {
 
           <button 
             onClick={handleLockOut}
-            className="btn btn-secondary"
+            className="btn btn-secondary touch-target"
             style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.85rem', padding: '0.45rem 0.85rem' }}
             title="Lock Kitchen Portal"
+            aria-label="Lock Kitchen Display"
           >
             <LogOut size={15} /> Lock
           </button>
         </div>
       </div>
+
+      {/* Live Table Service / Waiter Calls Banner */}
+      {pendingRequests.length > 0 && (
+        <div className="glass" style={{ padding: '1.25rem 1.5rem', marginBottom: '1.5rem', borderLeft: '4px solid var(--warning)', background: 'rgba(234, 179, 8, 0.08)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.75rem' }}>
+            <Bell size={20} color="var(--warning)" className="animate-pulse" />
+            <h4 style={{ margin: 0, fontSize: '1.15rem', color: 'var(--warning)' }}>
+              Active Table Service Requests ({pendingRequests.length})
+            </h4>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '0.75rem' }}>
+            {pendingRequests.map(req => (
+              <div key={req.id} style={{ background: 'rgba(0,0,0,0.3)', padding: '0.75rem 1rem', borderRadius: '12px', border: '1px solid var(--glass-border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem' }}>
+                <div>
+                  <div style={{ fontWeight: 800, fontSize: '1.05rem' }}>Table {req.tableNo} - <span style={{ color: 'var(--warning)' }}>{req.requestType}</span></div>
+                  {req.customNote && <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>"{req.customNote}"</div>}
+                  <span style={{ fontSize: '0.72rem', color: 'var(--text-dim)' }}>
+                    {new Date(req.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                  </span>
+                </div>
+                <button
+                  onClick={() => { resolveServiceRequest(req.id); showToast(`Table ${req.tableNo} service request resolved!`, 'success'); }}
+                  className="btn btn-success touch-target"
+                  style={{ padding: '0.4rem 0.75rem', fontSize: '0.8rem', flexShrink: 0 }}
+                  aria-label={`Mark Table ${req.tableNo} service request resolved`}
+                >
+                  <Check size={14} /> Resolved
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
 
       {/* Orders Grid */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(350px, 1fr))', gap: '1.75rem' }}>
@@ -292,8 +331,9 @@ export default function Kitchen() {
                 {order.status === 'pending' && (
                   <button 
                     onClick={() => updateOrderStatus(order.id, 'preparing')}
-                    className="btn btn-outline" 
+                    className="btn btn-outline touch-target" 
                     style={{ flex: 1, borderColor: 'var(--accent)', color: 'var(--accent)' }}
+                    aria-label={`Start preparation for Table ${order.tableNo}`}
                   >
                     <Play size={18} /> Start Preparation
                   </button>
@@ -302,8 +342,9 @@ export default function Kitchen() {
                 {order.status === 'preparing' && (
                   <button 
                     onClick={() => updateOrderStatus(order.id, 'ready')}
-                    className="btn btn-success" 
+                    className="btn btn-success touch-target" 
                     style={{ flex: 1 }}
+                    aria-label={`Mark order ready for Table ${order.tableNo}`}
                   >
                     <CheckCircle size={18} /> Mark Order Ready
                   </button>
@@ -312,8 +353,9 @@ export default function Kitchen() {
                 {order.status === 'ready' && (
                   <button 
                     onClick={() => updateOrderStatus(order.id, 'delivered')}
-                    className="btn btn-primary" 
+                    className="btn btn-primary touch-target" 
                     style={{ flex: 1 }}
+                    aria-label={`Mark order served and delivered for Table ${order.tableNo}`}
                   >
                     <ChefHat size={18} /> Mark Served & Delivered
                   </button>
@@ -325,6 +367,7 @@ export default function Kitchen() {
                   </div>
                 )}
               </div>
+
 
             </div>
           );

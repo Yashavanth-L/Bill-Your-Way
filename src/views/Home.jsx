@@ -70,8 +70,9 @@ export default function Home() {
                   key={t.id}
                   to={`/user/${t.number}?token=${t.token}`}
                   onClick={() => sound.playTap()}
-                  className="btn btn-secondary"
+                  className="btn btn-secondary touch-target"
                   style={{ padding: '0.4rem 0.2rem', fontSize: '0.78rem', textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.1rem' }}
+                  aria-label={`Demo Table ${t.number}, ${t.capacity || 4} seats`}
                 >
                   <span style={{ fontWeight: 800 }}>T-{t.number}</span>
                   <span style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>{t.capacity || 4} seats</span>
@@ -83,7 +84,7 @@ export default function Home() {
           <Link 
             to={tables.length > 0 ? `/user/${tables[0].number}?token=${tables[0].token}` : '/user'} 
             onClick={() => sound.playTap()}
-            className="btn btn-primary" 
+            className="btn btn-primary touch-target" 
             style={{ width: '100%', marginTop: 'auto', textDecoration: 'none' }}
           >
             Launch Customer Experience <ArrowRight size={18} />
@@ -121,7 +122,7 @@ export default function Home() {
           <Link 
             to="/kitchen" 
             onClick={() => sound.playTap()}
-            className="btn btn-primary" 
+            className="btn btn-primary touch-target" 
             style={{ width: '100%', marginTop: 'auto', textDecoration: 'none' }}
           >
             Open KDS Monitor <ArrowRight size={18} />
@@ -154,12 +155,13 @@ export default function Home() {
           <Link 
             to="/admin" 
             onClick={() => sound.playTap()}
-            className="btn btn-primary" 
+            className="btn btn-primary touch-target" 
             style={{ width: '100%', marginTop: 'auto', textDecoration: 'none' }}
           >
             Launch Admin Dashboard <ArrowRight size={18} />
           </Link>
         </div>
+
 
       </div>
 

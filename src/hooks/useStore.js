@@ -79,6 +79,19 @@ const DEFAULT_MENU = [
     isSpicy: false,
     isGF: false,
     inStock: true
+  },
+  {
+    id: '7',
+    name: 'Cosmic Feast Combo',
+    price: 24.99,
+    category: 'Combos',
+    prepTime: 15,
+    image: 'https://images.unsplash.com/photo-1594212699903-ec8a3eca50f5?auto=format&fit=crop&w=600&q=80',
+    description: 'Cosmic Truffle Burger + Nebula Loaded Fries + Galactic Berry Shake with house dip.',
+    isVeg: false,
+    isSpicy: false,
+    isGF: false,
+    inStock: true
   }
 ];
 
@@ -332,4 +345,115 @@ export function useCurrency() {
 
   return { currency, setCurrency, formatPrice };
 }
+
+export function useServiceRequests() {
+  const [requests, setRequests] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem('restaurant_service_requests') || '[]');
+    } catch {
+      return [];
+    }
+  });
+
+  useEffect(() => {
+    const handleStorage = () => {
+      try {
+        setRequests(JSON.parse(localStorage.getItem('restaurant_service_requests') || '[]'));
+      } catch {
+        setRequests([]);
+      }
+    };
+    window.addEventListener('storage', handleStorage);
+    window.addEventListener('service_requests_updated', handleStorage);
+    const interval = setInterval(handleStorage, 1500);
+    return () => {
+      window.removeEventListener('storage', handleStorage);
+      window.removeEventListener('service_requests_updated', handleStorage);
+      clearInterval(interval);
+    };
+  }, []);
+
+  const requestService = (tableNo, requestType = 'Waiter Assistance', customNote = '') => {
+    const newReq = {
+      id: Date.now().toString(),
+      tableNo,
+      requestType,
+      customNote,
+      status: 'pending',
+      timestamp: new Date().toISOString()
+    };
+    const updated = [newReq, ...requests];
+    localStorage.setItem('restaurant_service_requests', JSON.stringify(updated));
+    window.dispatchEvent(new Event('service_requests_updated'));
+    sound.playKitchenAlert();
+    sound.announce(`Assistance requested for Table ${tableNo}: ${requestType}`);
+    return newReq;
+  };
+
+  const resolveServiceRequest = (id) => {
+    const updated = requests.map(r => r.id === id ? { ...r, status: 'resolved' } : r);
+    localStorage.setItem('restaurant_service_requests', JSON.stringify(updated));
+    window.dispatchEvent(new Event('service_requests_updated'));
+    sound.playTap();
+  };
+
+  const clearResolvedRequests = () => {
+    const updated = requests.filter(r => r.status !== 'resolved');
+    localStorage.setItem('restaurant_service_requests', JSON.stringify(updated));
+    window.dispatchEvent(new Event('service_requests_updated'));
+    sound.playTap();
+  };
+
+  return { requests, requestService, resolveServiceRequest, clearResolvedRequests };
+}
+
+export function useRestaurantSettings() {
+  const [settings, setSettings] = useState(() => {
+    try {
+      const stored = localStorage.getItem('restaurant_settings');
+      return stored ? JSON.parse(stored) : { waiterCallEnabled: true, audioAnnouncements: true };
+    } catch {
+      return { waiterCallEnabled: true, audioAnnouncements: true };
+    }
+  });
+
+  useEffect(() => {
+    const handleStorage = () => {
+      try {
+        const stored = localStorage.getItem('restaurant_settings');
+        setSettings(stored ? JSON.parse(stored) : { waiterCallEnabled: true, audioAnnouncements: true });
+      } catch {
+        setSettings({ waiterCallEnabled: true, audioAnnouncements: true });
+      }
+    };
+    window.addEventListener('storage', handleStorage);
+    window.addEventListener('restaurant_settings_updated', handleStorage);
+    return () => {
+      window.removeEventListener('storage', handleStorage);
+      window.removeEventListener('restaurant_settings_updated', handleStorage);
+    };
+  }, []);
+
+  const updateSettings = (updates) => {
+    const newSettings = { ...settings, ...updates };
+    localStorage.setItem('restaurant_settings', JSON.stringify(newSettings));
+    setSettings(newSettings);
+    window.dispatchEvent(new Event('restaurant_settings_updated'));
+  };
+
+  const toggleWaiterCall = () => {
+    const nextVal = !settings.waiterCallEnabled;
+    updateSettings({ waiterCallEnabled: nextVal });
+    return nextVal;
+  };
+
+  return { 
+    settings, 
+    updateSettings, 
+    toggleWaiterCall, 
+    waiterCallEnabled: settings.waiterCallEnabled ?? true 
+  };
+}
+
+
 
