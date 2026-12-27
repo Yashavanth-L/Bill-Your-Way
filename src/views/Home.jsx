@@ -41,12 +41,12 @@ export default function Home() {
       </div>
 
       {/* Main Portals Grid */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '2rem', width: '100%' }}>
+      <div className="home-portals-grid">
         
         {/* Customer Portal Card */}
         <div className="glass glass-interactive" style={{ padding: '2.5rem 2rem', display: 'flex', flexDirection: 'column', gap: '1.5rem', position: 'relative', overflow: 'hidden' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <div style={{ background: 'linear-gradient(135deg, var(--primary), var(--secondary))', padding: '0.85rem', borderRadius: '16px', color: 'var(--bg-darker)', boxShadow: '0 8px 20px var(--primary-glow)' }}>
+            <div className="home-portal-icon-box" style={{ background: 'linear-gradient(135deg, var(--primary), var(--secondary))', padding: '0.85rem', borderRadius: '16px', color: 'white', boxShadow: '0 8px 20px var(--primary-glow)' }}>
               <Utensils size={32} color="currentColor" />
             </div>
             <span className="badge badge-preparing">Contactless QR</span>
@@ -60,7 +60,7 @@ export default function Home() {
           </div>
 
           {/* Quick Demo Table Switcher */}
-          <div style={{ background: 'rgba(0,0,0,0.25)', padding: '1rem', borderRadius: '14px', border: '1px solid var(--glass-border)' }}>
+          <div style={{ background: 'var(--surface-subtle)', padding: '1rem', borderRadius: '14px', border: '1px solid var(--glass-border)' }}>
             <div style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: '0.6rem', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
               <Smartphone size={14} color="var(--accent)" /> DEMO TABLE SIMULATION:
             </div>
@@ -94,7 +94,7 @@ export default function Home() {
         {/* Kitchen KDS Card */}
         <div className="glass glass-interactive" style={{ padding: '2.5rem 2rem', display: 'flex', flexDirection: 'column', gap: '1.5rem', position: 'relative', overflow: 'hidden' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <div style={{ background: 'linear-gradient(135deg, var(--accent), var(--primary))', padding: '0.85rem', borderRadius: '16px', color: 'var(--bg-darker)', boxShadow: '0 8px 20px var(--primary-glow)' }}>
+            <div className="home-portal-icon-box" style={{ background: 'linear-gradient(135deg, var(--accent), var(--primary))', padding: '0.85rem', borderRadius: '16px', color: 'white', boxShadow: '0 8px 20px var(--primary-glow)' }}>
               <ChefHat size={32} color="currentColor" />
             </div>
             {activeOrdersCount > 0 ? (
@@ -111,7 +111,7 @@ export default function Home() {
             </p>
           </div>
 
-          <div style={{ background: 'rgba(0,0,0,0.25)', padding: '1rem', borderRadius: '14px', border: '1px solid var(--glass-border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <div style={{ background: 'var(--surface-subtle)', padding: '1rem', borderRadius: '14px', border: '1px solid var(--glass-border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <div>
               <div style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-muted)' }}>DELIVERIES COMPLETED</div>
               <div style={{ fontSize: '1.4rem', fontWeight: 800, color: 'var(--success)' }}>{totalDeliveredCount} Orders Served</div>
@@ -132,7 +132,7 @@ export default function Home() {
         {/* Admin Dashboard Card */}
         <div className="glass glass-interactive" style={{ padding: '2.5rem 2rem', display: 'flex', flexDirection: 'column', gap: '1.5rem', position: 'relative', overflow: 'hidden' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <div style={{ background: 'linear-gradient(135deg, var(--secondary), var(--primary))', padding: '0.85rem', borderRadius: '16px', color: 'var(--bg-darker)', boxShadow: '0 8px 20px var(--primary-glow)' }}>
+            <div className="home-portal-icon-box" style={{ background: 'linear-gradient(135deg, var(--secondary), var(--primary))', padding: '0.85rem', borderRadius: '16px', color: 'white', boxShadow: '0 8px 20px var(--primary-glow)' }}>
               <LayoutDashboard size={32} color="currentColor" />
             </div>
             <span className="badge badge-ready">Manager Hub</span>
@@ -145,7 +145,7 @@ export default function Home() {
             </p>
           </div>
 
-          <div style={{ background: 'rgba(0,0,0,0.25)', padding: '1rem', borderRadius: '14px', border: '1px solid var(--glass-border)', display: 'flex', gap: '1rem', alignItems: 'center' }}>
+          <div style={{ background: 'var(--surface-subtle)', padding: '1rem', borderRadius: '14px', border: '1px solid var(--glass-border)', display: 'flex', gap: '1rem', alignItems: 'center' }}>
             <ShieldCheck size={28} color="var(--primary)" />
             <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)', lineHeight: 1.4 }}>
               Instant local synchronization & token-secured table QR validation.

@@ -54,7 +54,9 @@ export function generateReceiptText({
   return text;
 }
 
+// WhatsApp and SMS sending temporarily commented out
 export function sendViaWhatsApp(phone, receiptText) {
+  /*
   // Clean phone number (strip whitespace, dashes, plus)
   let cleanPhone = phone.replace(/[^0-9]/g, '');
   
@@ -70,14 +72,17 @@ export function sendViaWhatsApp(phone, receiptText) {
 
   window.open(waUrl, '_blank', 'noopener,noreferrer');
   saveReceiptLog({ destination: phone || 'WhatsApp Share', type: 'WhatsApp', timestamp: new Date().toISOString() });
+  */
 }
 
 export function sendViaSMS(phone, receiptText) {
+  /*
   const cleanPhone = phone.replace(/[^0-9+]/g, '');
   const encodedText = encodeURIComponent(receiptText);
   const smsUrl = `sms:${cleanPhone}?body=${encodedText}`;
   window.location.href = smsUrl;
   saveReceiptLog({ destination: phone, type: 'SMS', timestamp: new Date().toISOString() });
+  */
 }
 
 export function sendViaEmail(email, receiptText, tableNo, provider = 'gmail') {

@@ -1,7 +1,8 @@
-import { useState } from 'react';
-import { useMenu, useTables, useOrders, usePaymentDetails, useCurrency, useServiceRequests, useRestaurantSettings } from '../hooks/useStore';
-import { Plus, Trash2, Home, QrCode, Save, Edit, Clock, DollarSign, TrendingUp, Users, RefreshCw, Sparkles, Search, Lock, KeyRound, LogOut, ShieldCheck, Upload, Link2, X, ChefHat, Receipt, Phone, Mail, MessageSquare, Printer, Copy, Check, Share2, FileText, FileDown, Bell, ToggleLeft, ToggleRight, Power } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { useState, useMemo, useEffect, useRef } from 'react';
+import { useServiceRequests, useRestaurantSettings } from '../hooks/useStore';
+import { useTenant, useTenantMenu, useTenantOrders, useTenantTables } from '../hooks/useTenantStore';
+import { Plus, Trash2, Home, QrCode, Save, Edit, Clock, DollarSign, TrendingUp, Users, RefreshCw, Sparkles, Search, Lock, KeyRound, LogOut, ShieldCheck, Upload, Link2, X, ChefHat, Receipt, Phone, Mail, MessageSquare, Printer, Copy, Check, Share2, FileText, FileDown, Bell, ToggleLeft, ToggleRight, Power, Building2, Utensils } from 'lucide-react';
+import { Link, useParams } from 'react-router-dom';
 import { QRCodeCanvas } from 'qrcode.react';
 import { showToast } from '../utils/toast';
 import { sound } from '../utils/sound';
@@ -10,13 +11,43 @@ import { generateReceiptText, sendViaWhatsApp, sendViaSMS, sendViaEmail, printRe
 import { downloadPdfInvoice, sendPdfToEmail, sharePdfInvoice } from '../utils/pdfReceiptUtils';
 
 export default function Admin() {
-  const { menu, addMenuItem, removeMenuItem, updateMenuItem, toggleStockStatus } = useMenu();
-  const { tables, addTable, updateTable, removeTable, regenerateTableToken } = useTables();
-  const { orders, clearTable } = useOrders();
-  const { paymentDetails, updatePaymentDetails } = usePaymentDetails();
-  const { currency, setCurrency, formatPrice } = useCurrency();
+  const { restaurantSlug } = useParams();
+  const { restaurant, effectiveSlug, isLoaded, isNotFound, currency, taxRate, updateRestaurant } = useTenant(restaurantSlug || 'aura-dining');
+  const slug = restaurantSlug || effectiveSlug || 'aura-dining';
+  const { menu, addItem: addMenuItem, deleteItem: removeMenuItem, updateItem: updateMenuItem, toggleStock: toggleStockStatus } = useTenantMenu(slug);
+  const { tables, addTable: addTableFn, updateTable, deleteTable: removeTable, regenerateToken: regenerateTableToken } = useTenantTables(slug);
+  const { orders, markPaid, updateOrderStatus } = useTenantOrders(slug);
+
+  const paymentDetails = restaurant?.paymentDetails || {
+    name: restaurant?.name || 'Restaurant',
+    paymentUrl: `upi://pay?pa=${slug}@upi&pn=${encodeURIComponent(restaurant?.name || 'Restaurant')}`,
+    qrImageUrl: ''
+  };
+
+  const updatePaymentDetails = (details) => {
+    updateRestaurant({ paymentDetails: details });
+  };
+
+  const setCurrency = (sym) => {
+    updateRestaurant({ currency: sym });
+  };
+
+  const formatPrice = (amount) => {
+    const num = typeof amount === 'number' ? amount : parseFloat(amount) || 0;
+    return `${currency}${num.toFixed(2)}`;
+  };
+
+  const clearTable = (tableNumberStr) => {
+    const activeOrders = orders.filter(o => o.tableNo === tableNumberStr && !o.paid);
+    activeOrders.forEach(o => markPaid(o.id, 'Cash / Counter POS'));
+  };
+
+  const addTable = (number, capacity = 4) => {
+    addTableFn(capacity);
+  };
   const { requests, resolveServiceRequest } = useServiceRequests();
-  const { waiterCallEnabled, toggleWaiterCall } = useRestaurantSettings();
+  const { waiterCallEnabled, toggleWaiterCall, restrictKitchenAdminAccess, toggleRestrictKitchenAdminAccess } = useRestaurantSettings();
+  const isKitchenRestricted = restaurant?.restrictKitchenAdminAccess ?? restrictKitchenAdminAccess;
   const pendingRequests = requests.filter(r => r.status === 'pending');
   
   // Security Authentication State
@@ -32,7 +63,7 @@ export default function Admin() {
   const [receiptModalOrder, setReceiptModalOrder] = useState(null);
   const [adminReceiptPhone, setAdminReceiptPhone] = useState('');
   const [adminReceiptEmail, setAdminReceiptEmail] = useState('');
-  const [adminReceiptTab, setAdminReceiptTab] = useState('phone'); // 'phone' | 'email'
+  const [adminReceiptTab, setAdminReceiptTab] = useState('email'); // 'email' (WhatsApp/SMS commented out)
   const [adminReceiptCopied, setAdminReceiptCopied] = useState(false);
 
   const [newItem, setNewItem] = useState({ 
@@ -48,17 +79,25 @@ export default function Admin() {
   });
   
   const [editId, setEditId] = useState(null);
+  const [isCustomCategory, setIsCustomCategory] = useState(false);
   const [newTableNo, setNewTableNo] = useState('');
   const [newTableCapacity, setNewTableCapacity] = useState(4);
   const [paymentForm, setPaymentForm] = useState(paymentDetails);
   const [activeTab, setActiveTab] = useState('menu'); // 'menu', 'tables', 'orders', 'payment'
   const [searchQuery, setSearchQuery] = useState('');
+  const [adminDietFilter, setAdminDietFilter] = useState('all'); // 'all', 'veg', 'non-veg'
   const [imageSourceType, setImageSourceType] = useState('file'); // 'file' or 'url'
 
 
   // Handle Admin Passcode Login
   const handlePinSubmit = (e) => {
     e.preventDefault();
+    if (isKitchenRestricted && pinInput === kitchenPin && kitchenPin !== adminPin) {
+      setPinError(true);
+      sound.playTap();
+      showToast('Kitchen passcodes cannot access Admin POS. Enter Admin Master PIN.', 'error');
+      return;
+    }
     if (pinInput === adminPin) {
       sound.playTap();
       setIsAuthenticated(true);
@@ -70,6 +109,19 @@ export default function Admin() {
       sound.playTap();
       showToast('Incorrect PIN Code', 'error');
     }
+  };
+
+  const handleToggleRestrictKitchenAccess = () => {
+    const nextVal = !isKitchenRestricted;
+    toggleRestrictKitchenAdminAccess();
+    updateRestaurant({ restrictKitchenAdminAccess: nextVal });
+    sound.playTap();
+    showToast(
+      nextVal 
+        ? 'Kitchen Access RESTRICTED: Kitchen staff cannot access Admin POS.' 
+        : 'Kitchen Restriction REMOVED: Kitchen access restored.',
+      nextVal ? 'warning' : 'success'
+    );
   };
 
   const handleLockOut = () => {
@@ -106,33 +158,56 @@ export default function Admin() {
   };
 
   // Analytics Metrics
-  const totalRevenue = orders.filter(o => o.status === 'delivered').reduce((sum, o) => sum + o.total, 0);
-  const activeOrdersCount = orders.filter(o => o.status !== 'delivered' && !o.paid).length;
-  const occupiedTablesCount = tables.filter(t => orders.some(o => o.tableNo === t.number.toString() && !o.paid)).length;
-  const totalSeatingCapacity = tables.reduce((sum, t) => sum + (t.capacity || 4), 0);
-  const occupancyRate = tables.length > 0 ? Math.round((occupiedTablesCount / tables.length) * 100) : 0;
+  const safeOrders = orders || [];
+  const safeTables = tables || [];
+  const safeRequests = requests || [];
+  const safeMenu = menu || [];
+
+  const availableCategories = useMemo(() => {
+    const defaultCats = ['Starters', 'Mains', 'Sides', 'Drinks', 'Desserts', 'Combos'];
+    const itemCats = safeMenu.map(m => m?.category).filter(Boolean);
+    return Array.from(new Set([...defaultCats, ...itemCats]));
+  }, [safeMenu]);
+
+  const totalRevenue = safeOrders.filter(o => o && o.status === 'delivered').reduce((sum, o) => sum + (o.total || 0), 0);
+  const activeOrdersCount = safeOrders.filter(o => o && o.status !== 'delivered' && !o.paid).length;
+  const occupiedTablesCount = safeTables.filter(t => t && safeOrders.some(o => o && o.tableNo === t.number.toString() && !o.paid)).length;
+  const totalSeatingCapacity = safeTables.reduce((sum, t) => sum + (t?.capacity || 4), 0);
+  const occupancyRate = safeTables.length > 0 ? Math.round((occupiedTablesCount / safeTables.length) * 100) : 0;
 
   const handleSubmit = (e) => {
     e.preventDefault();
-    if (!newItem.name || !newItem.price) return;
+    if (!newItem.name || newItem.price === '' || newItem.price === null || newItem.price === undefined) {
+      showToast('Please enter item name and price.', 'warning');
+      return;
+    }
+    if (!newItem.category?.trim()) {
+      showToast('Please specify a menu category.', 'warning');
+      return;
+    }
     sound.playTap();
     
+    const cleanedPriceStr = String(newItem.price).replace(/[^0-9.]/g, '');
+    const parsedPrice = parseFloat(cleanedPriceStr);
+    const validPrice = isNaN(parsedPrice) ? 0 : Number(parsedPrice.toFixed(2));
     const formattedItem = {
       ...newItem,
-      price: parseFloat(newItem.price),
+      category: newItem.category.trim(),
+      price: validPrice,
       prepTime: parseInt(newItem.prepTime, 10) || 10,
       image: newItem.image || 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&w=600&q=80',
       description: newItem.description || 'Delicious chef recommended dish prepared fresh on order.'
     };
 
     if (editId) {
-      updateMenuItem({ ...formattedItem, id: editId });
+      updateMenuItem(editId, formattedItem);
       showToast(`Updated menu item: ${newItem.name}`, 'success');
       setEditId(null);
     } else {
       addMenuItem(formattedItem);
       showToast(`Added menu item: ${newItem.name}`, 'success');
     }
+    setIsCustomCategory(false);
     setNewItem({ name: '', price: '', category: 'Mains', prepTime: 10, image: '', description: '', isVeg: true, isSpicy: false, isGF: false });
   };
 
@@ -140,6 +215,7 @@ export default function Admin() {
     sound.playTap();
     setNewItem(item);
     setEditId(item.id);
+    setIsCustomCategory(!availableCategories.includes(item.category));
     if (item.image && item.image.startsWith('data:')) {
       setImageSourceType('file');
     } else {
@@ -190,31 +266,78 @@ export default function Admin() {
 
   const baseUrl = window.location.origin + window.location.pathname.replace(/\/$/, '') + '/#';
 
-  const filteredMenu = menu.filter(item => 
-    item.name.toLowerCase().includes(searchQuery.toLowerCase()) || 
-    item.category.toLowerCase().includes(searchQuery.toLowerCase())
-  );
+  const filteredMenu = menu.filter(item => {
+    const matchesSearch = item.name.toLowerCase().includes(searchQuery.toLowerCase()) || 
+                          item.category.toLowerCase().includes(searchQuery.toLowerCase());
+    const matchesDiet = adminDietFilter === 'all' || 
+                        (adminDietFilter === 'veg' && item.isVeg) || 
+                        (adminDietFilter === 'non-veg' && !item.isVeg);
+    return matchesSearch && matchesDiet;
+  });
+
+  // LOADING STATE WHILE FETCHING FROM CLOUD
+  if (!isLoaded && !restaurant) {
+    return (
+      <div className="container animate-fade-in" style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '60vh' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '1rem', color: 'var(--text-muted)' }}>
+          <Sparkles size={32} className="animate-pulse" color="var(--primary)" />
+          <span>Loading restaurant workspace...</span>
+        </div>
+      </div>
+    );
+  }
+
+  // IF RESTAURANT IS NOT FOUND OR DELETED
+  if (isNotFound) {
+    return (
+      <div className="container animate-fade-in" style={{ maxWidth: '520px', margin: '4rem auto', textAlign: 'center', padding: '1rem' }}>
+        <div className="glass" style={{ padding: '3rem 2rem', borderRadius: '24px', boxShadow: '0 20px 60px rgba(0,0,0,0.5)' }}>
+          <div style={{ width: '64px', height: '64px', borderRadius: '20px', background: 'rgba(239, 68, 68, 0.15)', color: 'var(--danger)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 1.5rem' }}>
+            <Building2 size={32} />
+          </div>
+          <h2 style={{ fontSize: '1.75rem', marginBottom: '0.75rem' }}>Restaurant Not Found</h2>
+          <p style={{ color: 'var(--text-muted)', fontSize: '0.95rem', lineHeight: 1.6, marginBottom: '2rem' }}>
+            The restaurant workspace <strong>"{slug}"</strong> has been removed or does not exist.
+          </p>
+          <Link to="/" className="btn btn-primary touch-target" style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem', padding: '0.75rem 1.5rem', borderRadius: '14px' }}>
+            <Home size={18} /> Return to Platform Hub
+          </Link>
+        </div>
+      </div>
+    );
+  }
 
   // IF NOT AUTHENTICATED: RENDER PIN SECURITY LOCK SCREEN
   if (!isAuthenticated) {
     return (
-      <div className="container animate-fade-in" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: '75vh' }}>
-        <div className="glass" style={{ padding: '3.5rem 2.5rem', maxWidth: '460px', width: '100%', textAlign: 'center' }}>
+      <div className="container animate-fade-in" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: '70vh' }}>
+        <div className="glass responsive-lock-card">
           <div style={{ background: 'var(--primary-glow)', padding: '1.25rem', borderRadius: '50%', width: 'fit-content', margin: '0 auto 1.5rem' }}>
             <ShieldCheck size={54} color="var(--primary)" />
           </div>
 
           <h2 style={{ fontSize: '2.2rem', marginBottom: '0.5rem' }}>Admin Protection</h2>
-          <p style={{ color: 'var(--text-muted)', fontSize: '0.95rem', lineHeight: 1.5, marginBottom: '2rem' }}>
+          <p style={{ color: 'var(--text-muted)', fontSize: '0.95rem', lineHeight: 1.5, marginBottom: isKitchenRestricted ? '1.25rem' : '2rem' }}>
             Restricted access portal for restaurant managers & authorized staff.
           </p>
 
+          {isKitchenRestricted && (
+            <div style={{ background: 'rgba(239, 68, 68, 0.1)', border: '1px solid rgba(239, 68, 68, 0.3)', borderRadius: '12px', padding: '0.85rem 1rem', marginBottom: '1.5rem', textAlign: 'left', display: 'flex', alignItems: 'flex-start', gap: '0.65rem' }}>
+              <ShieldCheck size={22} color="var(--danger)" style={{ flexShrink: 0, marginTop: '2px' }} />
+              <div style={{ fontSize: '0.82rem', lineHeight: 1.45 }}>
+                <strong style={{ color: 'var(--danger)', display: 'block', marginBottom: '2px' }}>Kitchen Restriction Enforced</strong>
+                Kitchen staff and Kitchen passcodes cannot unlock this Admin POS portal. Only authorized Managers with the Admin Master PIN may enter.
+              </div>
+            </div>
+          )}
+
           <form onSubmit={handlePinSubmit}>
             <div className="input-group" style={{ textAlign: 'left' }}>
-              <label>Enter Passcode PIN</label>
+              <label>{isKitchenRestricted ? 'Enter Admin Master Passcode PIN' : 'Enter Passcode PIN'}</label>
               <input 
                 type="password"
                 maxLength="6"
+                autoComplete="current-password"
                 className="input-field"
                 style={{ 
                   textAlign: 'center', 
@@ -232,7 +355,7 @@ export default function Admin() {
 
             {pinError && (
               <p style={{ color: 'var(--danger)', fontSize: '0.85rem', marginBottom: '1rem', fontWeight: 600 }}>
-                Incorrect PIN. Default demo passcode is 1234
+                {isKitchenRestricted ? 'Incorrect PIN. Kitchen passcodes are rejected. Use Admin Master PIN.' : 'Incorrect PIN. Default demo passcode is 1234'}
               </p>
             )}
 
@@ -240,6 +363,15 @@ export default function Admin() {
               <KeyRound size={18} /> Unlock Admin Hub
             </button>
           </form>
+
+          <Link
+            to={`/r/${slug}/kitchen`}
+            onClick={() => sound.playTap()}
+            className="btn btn-secondary"
+            style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem', marginBottom: '1rem', textDecoration: 'none', fontSize: '0.85rem' }}
+          >
+            <ChefHat size={16} color="var(--accent)" /> Switch to Kitchen KDS Display
+          </Link>
 
           <span style={{ fontSize: '0.8rem', color: 'var(--text-dim)' }}>
             Default Demo Passcode: <code style={{ background: 'rgba(255,255,255,0.1)', padding: '0.1rem 0.4rem', borderRadius: '4px', color: 'var(--accent)' }}>1234</code>
@@ -254,80 +386,80 @@ export default function Admin() {
     <div className="container animate-fade-in" style={{ paddingBottom: '5rem' }}>
       
       {/* Header */}
-      <div className="glass" style={{ padding: '1.5rem 2rem', marginBottom: '2rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
+      <div className="glass responsive-card-pad" style={{ marginBottom: '1.25rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.85rem' }}>
         <div>
-          <span style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--primary)', letterSpacing: '0.05em' }}>AUTHENTICATED ADMIN SESSION</span>
-          <h2 style={{ fontSize: '2.2rem', margin: 0 }}>Restaurant <span className="text-gradient">Control Center</span></h2>
+          <span style={{ fontSize: '0.74rem', fontWeight: 700, color: 'var(--primary)', letterSpacing: '0.05em' }}>AUTHENTICATED ADMIN SESSION</span>
+          <h2 style={{ fontSize: '2rem', margin: 0 }}>Restaurant <span className="text-gradient">Control Center</span></h2>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', flexWrap: 'wrap' }}>
           <button onClick={handleLockOut} className="btn btn-secondary" title="Lock Admin Session">
-            <LogOut size={16} /> Lock Portal
+            <LogOut size={15} /> Lock Portal
           </button>
-          <Link to="/" onClick={() => sound.playTap()} className="btn btn-secondary">
-            <Home size={18} /> Exit to Gateway
+          <Link to="/" onClick={() => sound.playTap()} className="btn btn-secondary" style={{ textDecoration: 'none' }}>
+            <Home size={16} /> Exit
           </Link>
         </div>
       </div>
 
       {/* KPI Stats Analytics Banner */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1.25rem', marginBottom: '2rem' }}>
-        <div className="glass-panel" style={{ padding: '1.25rem', display: 'flex', alignItems: 'center', gap: '1rem' }}>
-          <div style={{ background: 'rgba(16, 185, 129, 0.15)', padding: '0.85rem', borderRadius: '14px', color: 'var(--success)' }}>
-            <DollarSign size={28} />
+      <div className="admin-kpi-grid">
+        <div className="glass-panel" style={{ padding: '1rem', display: 'flex', alignItems: 'center', gap: '0.75rem', minWidth: 0 }}>
+          <div style={{ background: 'rgba(16, 185, 129, 0.14)', padding: '0.65rem', borderRadius: '12px', color: 'var(--success)', flexShrink: 0 }}>
+            <DollarSign size={22} />
           </div>
-          <div>
-            <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 700 }}>TOTAL REVENUE</div>
-            <div style={{ fontSize: '1.6rem', fontWeight: 800 }} className="text-gradient">{formatPrice(totalRevenue)}</div>
-          </div>
-        </div>
-
-        <div className="glass-panel" style={{ padding: '1.25rem', display: 'flex', alignItems: 'center', gap: '1rem' }}>
-          <div style={{ background: 'rgba(6, 182, 212, 0.15)', padding: '0.85rem', borderRadius: '14px', color: 'var(--accent)' }}>
-            <TrendingUp size={28} />
-          </div>
-          <div>
-            <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 700 }}>ACTIVE ORDERS</div>
-            <div style={{ fontSize: '1.6rem', fontWeight: 800, color: 'var(--accent)' }}>{activeOrdersCount} Queue</div>
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', fontWeight: 700 }}>TOTAL REVENUE</div>
+            <div style={{ fontSize: '1.25rem', fontWeight: 800, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} className="text-gradient">{formatPrice(totalRevenue)}</div>
           </div>
         </div>
 
-        <div className="glass-panel" style={{ padding: '1.25rem', display: 'flex', alignItems: 'center', gap: '1rem' }}>
-          <div style={{ background: 'rgba(245, 158, 11, 0.15)', padding: '0.85rem', borderRadius: '14px', color: 'var(--warning)' }}>
-            <Users size={28} />
+        <div className="glass-panel" style={{ padding: '1rem', display: 'flex', alignItems: 'center', gap: '0.75rem', minWidth: 0 }}>
+          <div style={{ background: 'rgba(6, 182, 212, 0.14)', padding: '0.65rem', borderRadius: '12px', color: 'var(--accent)', flexShrink: 0 }}>
+            <TrendingUp size={22} />
           </div>
-          <div>
-            <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 700 }}>OCCUPANCY & SEATS</div>
-            <div style={{ fontSize: '1.6rem', fontWeight: 800, color: 'var(--warning)' }}>{occupancyRate}% ({occupiedTablesCount}/{tables.length})</div>
-            <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '2px' }}>{totalSeatingCapacity} Total Seats</div>
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', fontWeight: 700 }}>ACTIVE ORDERS</div>
+            <div style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--accent)' }}>{activeOrdersCount} Queue</div>
           </div>
         </div>
 
-        <div className="glass-panel" style={{ padding: '1.25rem', display: 'flex', alignItems: 'center', gap: '1rem' }}>
-          <div style={{ background: 'rgba(139, 92, 246, 0.15)', padding: '0.85rem', borderRadius: '14px', color: 'var(--primary)' }}>
-            <Sparkles size={28} />
+        <div className="glass-panel" style={{ padding: '1rem', display: 'flex', alignItems: 'center', gap: '0.75rem', minWidth: 0 }}>
+          <div style={{ background: 'rgba(245, 158, 11, 0.14)', padding: '0.65rem', borderRadius: '12px', color: 'var(--warning)', flexShrink: 0 }}>
+            <Users size={22} />
           </div>
-          <div>
-            <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 700 }}>MENU DISHES</div>
-            <div style={{ fontSize: '1.6rem', fontWeight: 800, color: 'var(--primary)' }}>{menu.length} Active</div>
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', fontWeight: 700 }}>OCCUPANCY</div>
+            <div style={{ fontSize: '1.2rem', fontWeight: 800, color: 'var(--warning)' }}>{occupancyRate}% ({occupiedTablesCount}/{tables.length})</div>
+            <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>{totalSeatingCapacity} Seats</div>
+          </div>
+        </div>
+
+        <div className="glass-panel" style={{ padding: '1rem', display: 'flex', alignItems: 'center', gap: '0.75rem', minWidth: 0 }}>
+          <div style={{ background: 'rgba(139, 92, 246, 0.14)', padding: '0.65rem', borderRadius: '12px', color: 'var(--primary)', flexShrink: 0 }}>
+            <Sparkles size={22} />
+          </div>
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', fontWeight: 700 }}>MENU DISHES</div>
+            <div style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--primary)' }}>{menu.length} Active</div>
           </div>
         </div>
       </div>
 
       {/* Live Table Service / Waiter Calls Banner & Control in Admin */}
-      <div className="glass" style={{ padding: '1.25rem 1.5rem', marginBottom: '2rem', borderLeft: waiterCallEnabled ? '4px solid var(--warning)' : '4px solid var(--text-dim)', background: waiterCallEnabled ? 'rgba(234, 179, 8, 0.08)' : 'rgba(255, 255, 255, 0.03)' }}>
+      <div className="glass responsive-card-pad" style={{ marginBottom: '1.25rem', borderLeft: waiterCallEnabled ? '4px solid var(--warning)' : '4px solid var(--text-dim)', background: waiterCallEnabled ? 'rgba(234, 179, 8, 0.08)' : 'var(--surface-subtle)' }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: pendingRequests.length > 0 ? '0.75rem' : '0', flexWrap: 'wrap', gap: '0.75rem' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
-            <Bell size={20} color={waiterCallEnabled ? "var(--warning)" : "var(--text-muted)"} className={pendingRequests.length > 0 ? "animate-bell-ring" : ""} />
-            <div>
-              <h4 style={{ margin: 0, fontSize: '1.15rem', color: waiterCallEnabled ? 'var(--warning)' : 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                Table Service & Waiter Calls
-                <span className="badge" style={{ background: waiterCallEnabled ? 'rgba(34, 197, 94, 0.2)' : 'rgba(239, 68, 68, 0.2)', color: waiterCallEnabled ? 'var(--success)' : 'var(--danger)', fontSize: '0.75rem', padding: '0.2rem 0.6rem' }}>
-                  {waiterCallEnabled ? '● ENABLED ON TABLES' : '○ DISABLED ON TABLES'}
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', minWidth: 0, flex: 1 }}>
+            <Bell size={20} color={waiterCallEnabled ? "var(--warning)" : "var(--text-muted)"} className={pendingRequests.length > 0 ? "animate-bell-ring" : ""} style={{ flexShrink: 0 }} />
+            <div style={{ minWidth: 0 }}>
+              <h4 style={{ margin: 0, fontSize: '1rem', color: waiterCallEnabled ? 'var(--warning)' : 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+                <span>Table Service & Waiter Calls</span>
+                <span className="badge" style={{ background: waiterCallEnabled ? 'rgba(34, 197, 94, 0.18)' : 'rgba(239, 68, 68, 0.18)', color: waiterCallEnabled ? 'var(--success)' : 'var(--danger)', fontSize: '0.68rem', padding: '0.18rem 0.5rem' }}>
+                  {waiterCallEnabled ? '● ENABLED' : '○ DISABLED'}
                 </span>
               </h4>
-              <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-                {waiterCallEnabled ? `${pendingRequests.length} active pending service calls from dining guests.` : 'Customer Call Waiter button is currently disabled.'}
+              <span style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
+                {waiterCallEnabled ? `${pendingRequests.length} active pending service calls.` : 'Customer Call Waiter button is currently disabled.'}
               </span>
             </div>
           </div>
@@ -340,7 +472,7 @@ export default function Admin() {
                 showToast(nextVal ? 'Table Waiter Call feature ENABLED for guests' : 'Table Waiter Call feature DISABLED for guests', nextVal ? 'success' : 'warning');
               }}
               className={`btn ${waiterCallEnabled ? 'btn-primary' : 'btn-secondary'} touch-target`}
-              style={{ padding: '0.45rem 1rem', fontSize: '0.85rem', gap: '0.4rem' }}
+              style={{ padding: '0.45rem 0.9rem', fontSize: '0.82rem', gap: '0.4rem' }}
               title="Toggle customer Call Waiter button visibility"
             >
               <Power size={15} />
@@ -350,11 +482,11 @@ export default function Admin() {
         </div>
 
         {pendingRequests.length > 0 && (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '0.75rem', marginTop: '0.75rem' }}>
+          <div className="request-cards-grid" style={{ marginTop: '0.75rem' }}>
             {pendingRequests.map(req => (
-              <div key={req.id} style={{ background: 'rgba(0,0,0,0.3)', padding: '0.75rem 1rem', borderRadius: '12px', border: '1px solid var(--glass-border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem' }}>
-                <div>
-                  <div style={{ fontWeight: 800, fontSize: '1.05rem' }}>Table {req.tableNo} - <span style={{ color: 'var(--warning)' }}>{req.requestType}</span></div>
+              <div key={req.id} style={{ background: 'var(--surface-subtle)', padding: '0.75rem 0.9rem', borderRadius: '12px', border: '1px solid var(--glass-border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div style={{ fontWeight: 800, fontSize: '0.98rem' }}>Table {req.tableNo} - <span style={{ color: 'var(--warning)' }}>{req.requestType}</span></div>
                   {req.customNote && <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>"{req.customNote}"</div>}
                   <span style={{ fontSize: '0.72rem', color: 'var(--text-dim)' }}>
                     {new Date(req.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
@@ -396,7 +528,7 @@ export default function Admin() {
       {activeTab === 'menu' && (
         <div className="admin-two-col-grid">
           {/* Add / Edit Form */}
-          <div className="glass" style={{ padding: '1.75rem', height: 'fit-content' }}>
+          <div className="glass responsive-card-pad" style={{ height: 'fit-content' }}>
             <h3 style={{ marginBottom: '1.25rem', color: 'var(--primary)', fontSize: '1.35rem' }}>
               {editId ? 'Edit Menu Item' : 'Add New Dish'}
             </h3>
@@ -443,20 +575,67 @@ export default function Admin() {
               </div>
               
               <div className="input-group">
-                <label>Category</label>
-                <select 
-                  className="input-field"
-                  value={newItem.category}
-                  onChange={e => setNewItem({...newItem, category: e.target.value})}
-                  style={{ backgroundColor: 'var(--bg-dark)' }}
-                >
-                  <option value="Starters">Starters</option>
-                  <option value="Mains">Mains</option>
-                  <option value="Sides">Sides</option>
-                  <option value="Drinks">Drinks</option>
-                  <option value="Desserts">Desserts</option>
-                  <option value="Combos">Combos</option>
-                </select>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.4rem' }}>
+                  <label style={{ margin: 0 }}>Category *</label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsCustomCategory(!isCustomCategory);
+                      sound.playTap();
+                    }}
+                    style={{
+                      background: 'none',
+                      border: 'none',
+                      color: 'var(--primary)',
+                      fontSize: '0.78rem',
+                      cursor: 'pointer',
+                      fontWeight: 700,
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '0.25rem',
+                      padding: '0.1rem 0.4rem',
+                      borderRadius: '4px'
+                    }}
+                  >
+                    {isCustomCategory ? '← Choose Existing' : '+ Type Custom Category'}
+                  </button>
+                </div>
+
+                {isCustomCategory ? (
+                  <div>
+                    <input 
+                      type="text"
+                      className="input-field"
+                      placeholder="e.g. Biryani Specials, Mocktails, Tandoor..."
+                      value={newItem.category}
+                      onChange={e => setNewItem({...newItem, category: e.target.value})}
+                      required
+                      autoFocus
+                    />
+                    <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '0.3rem' }}>
+                      Custom categories automatically generate filter tabs on customer and kitchen menus.
+                    </div>
+                  </div>
+                ) : (
+                  <select 
+                    className="input-field"
+                    value={newItem.category}
+                    onChange={e => {
+                      if (e.target.value === '__custom__') {
+                        setIsCustomCategory(true);
+                        setNewItem({...newItem, category: ''});
+                      } else {
+                        setNewItem({...newItem, category: e.target.value});
+                      }
+                    }}
+                    style={{ backgroundColor: 'var(--bg-dark)' }}
+                  >
+                    {availableCategories.map(cat => (
+                      <option key={cat} value={cat}>{cat}</option>
+                    ))}
+                    <option value="__custom__">+ Add New Custom Category...</option>
+                  </select>
+                )}
               </div>
 
               <div className="input-group">
@@ -601,76 +780,107 @@ export default function Admin() {
 
           {/* Menu Cards */}
           <div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem' }}>
-              <h3 style={{ margin: 0 }}>Active Menu Items ({menu.length})</h3>
-              <div style={{ position: 'relative', width: '220px' }}>
-                <Search size={16} color="var(--text-muted)" style={{ position: 'absolute', left: '0.8rem', top: '50%', transform: 'translateY(-50%)' }} />
-                <input 
-                  type="text" 
-                  className="input-field"
-                  style={{ paddingLeft: '2.4rem', padding: '0.45rem 0.8rem 0.45rem 2.4rem', fontSize: '0.85rem' }}
-                  placeholder="Filter menu..."
-                  value={searchQuery}
-                  onChange={e => setSearchQuery(e.target.value)}
-                />
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem', flexWrap: 'wrap', gap: '0.75rem' }}>
+              <h3 style={{ margin: 0 }}>Active Menu Items ({filteredMenu.length}{filteredMenu.length !== menu.length ? ` / ${menu.length}` : ''})</h3>
+              
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', gap: '0.3rem' }}>
+                  {[
+                    { id: 'all', label: 'All' },
+                    { id: 'veg', label: '🌱 Veg' },
+                    { id: 'non-veg', label: '🍗 Non-Veg' },
+                  ].map(f => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => { setAdminDietFilter(f.id); sound.playTap(); }}
+                      className={`category-pill touch-target ${adminDietFilter === f.id ? 'active' : ''}`}
+                      style={{ padding: '0.35rem 0.65rem', fontSize: '0.78rem' }}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div style={{ position: 'relative', flex: '1 1 180px', minWidth: '160px' }}>
+                  <Search size={16} color="var(--text-muted)" style={{ position: 'absolute', left: '0.8rem', top: '50%', transform: 'translateY(-50%)' }} />
+                  <input 
+                    type="text" 
+                    className="input-field"
+                    style={{ padding: '0.45rem 0.8rem 0.45rem 2.4rem', fontSize: '0.85rem' }}
+                    placeholder="Filter menu..."
+                    value={searchQuery}
+                    onChange={e => setSearchQuery(e.target.value)}
+                  />
+                </div>
               </div>
             </div>
 
             <div className="grid-cards">
-              {filteredMenu.map(item => (
-                <div key={item.id} className="glass" style={{ display: 'flex', flexDirection: 'column', overflow: 'hidden', opacity: item.inStock ? 1 : 0.6 }}>
-                  <div style={{ height: '140px', overflow: 'hidden', position: 'relative' }}>
-                    <img src={item.image} alt={item.name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                    <button 
-                      onClick={() => { toggleStockStatus(item.id); sound.playTap(); }}
-                      style={{
-                        position: 'absolute',
-                        top: '0.5rem',
-                        right: '0.5rem',
-                        background: item.inStock ? 'var(--success)' : 'var(--danger)',
-                        color: 'white',
-                        border: 'none',
-                        padding: '0.25rem 0.6rem',
-                        borderRadius: '9999px',
-                        fontSize: '0.7rem',
-                        fontWeight: 800,
-                        cursor: 'pointer'
-                      }}
-                    >
-                      {item.inStock ? 'IN STOCK' : 'OUT OF STOCK'}
-                    </button>
-                  </div>
-
-                  <div style={{ padding: '1.25rem', flex: 1, display: 'flex', flexDirection: 'column' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '0.4rem' }}>
-                      <h4 style={{ fontSize: '1.1rem', margin: 0 }}>{item.name}</h4>
-                      <span className="text-gradient" style={{ fontWeight: 800, fontSize: '1.15rem' }}>{formatPrice(item.price)}</span>
-                    </div>
-
-                    <div style={{ display: 'flex', gap: '0.4rem', marginBottom: '1rem', flexWrap: 'wrap' }}>
-                      <span className="badge badge-pending">{item.category}</span>
-                      <span className="badge badge-preparing"><Clock size={12} />{item.prepTime || 10}m</span>
-                    </div>
-                    
-                    <div style={{ display: 'flex', gap: '0.5rem', marginTop: 'auto' }}>
-                      <button 
-                        onClick={() => handleEdit(item)}
-                        className="btn btn-outline" 
-                        style={{ flex: 1, padding: '0.4rem', fontSize: '0.85rem' }}
-                      >
-                        <Edit size={14} /> Edit
-                      </button>
-                      <button 
-                        onClick={() => { removeMenuItem(item.id); sound.playTap(); showToast(`Removed ${item.name}`, 'warning'); }}
-                        className="btn btn-danger" 
-                        style={{ flex: 1, padding: '0.4rem', fontSize: '0.85rem' }}
-                      >
-                        <Trash2 size={14} /> Delete
-                      </button>
-                    </div>
-                  </div>
+              {filteredMenu.length === 0 ? (
+                <div className="glass" style={{ gridColumn: '1 / -1', padding: '3.5rem 1.5rem', textAlign: 'center', color: 'var(--text-muted)', borderRadius: '16px' }}>
+                  <Utensils size={42} style={{ opacity: 0.5, marginBottom: '0.85rem' }} />
+                  <h4 style={{ margin: 0, fontSize: '1.15rem', color: 'var(--text-main)' }}>Your menu is empty</h4>
+                  <p style={{ margin: '0.5rem 0 0', fontSize: '0.85rem' }}>
+                    Use the form on the left to add your restaurant's first dish!
+                  </p>
                 </div>
-              ))}
+              ) : (
+                filteredMenu.map(item => (
+                  <div key={item.id} className="glass" style={{ display: 'flex', flexDirection: 'column', overflow: 'hidden', opacity: item.inStock ? 1 : 0.6 }}>
+                    <div style={{ height: '140px', overflow: 'hidden', position: 'relative' }}>
+                      <img src={item.image} alt={item.name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                      <button 
+                        onClick={() => { toggleStockStatus(item.id); sound.playTap(); }}
+                        style={{
+                          position: 'absolute',
+                          top: '0.5rem',
+                          right: '0.5rem',
+                          background: item.inStock ? 'var(--success)' : 'var(--danger)',
+                          color: 'white',
+                          border: 'none',
+                          padding: '0.25rem 0.6rem',
+                          borderRadius: '9999px',
+                          fontSize: '0.7rem',
+                          fontWeight: 800,
+                          cursor: 'pointer'
+                        }}
+                      >
+                        {item.inStock ? 'IN STOCK' : 'OUT OF STOCK'}
+                      </button>
+                    </div>
+
+                    <div style={{ padding: '1.25rem', flex: 1, display: 'flex', flexDirection: 'column' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '0.4rem' }}>
+                        <h4 style={{ fontSize: '1.1rem', margin: 0 }}>{item.name}</h4>
+                        <span className="text-gradient" style={{ fontWeight: 800, fontSize: '1.15rem' }}>{formatPrice(item.price)}</span>
+                      </div>
+
+                      <div style={{ display: 'flex', gap: '0.4rem', marginBottom: '1rem', flexWrap: 'wrap' }}>
+                        <span className="badge badge-pending">{item.category}</span>
+                        <span className="badge badge-preparing"><Clock size={12} />{item.prepTime || 10}m</span>
+                      </div>
+                      
+                      <div style={{ display: 'flex', gap: '0.5rem', marginTop: 'auto' }}>
+                        <button 
+                          onClick={() => handleEdit(item)}
+                          className="btn btn-outline" 
+                          style={{ flex: 1, padding: '0.4rem', fontSize: '0.85rem' }}
+                        >
+                          <Edit size={14} /> Edit
+                        </button>
+                        <button 
+                          onClick={() => { removeMenuItem(item.id); sound.playTap(); showToast(`Removed ${item.name}`, 'warning'); }}
+                          className="btn btn-danger" 
+                          style={{ flex: 1, padding: '0.4rem', fontSize: '0.85rem' }}
+                        >
+                          <Trash2 size={14} /> Delete
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ))
+              )}
             </div>
           </div>
         </div>
@@ -678,9 +888,9 @@ export default function Admin() {
 
       {/* TAB 2: TABLE & QR STUDIO */}
       {activeTab === 'tables' && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 2fr', gap: '2rem' }}>
+        <div className="admin-two-col-grid">
           {/* Add Table */}
-          <div className="glass" style={{ padding: '1.75rem', height: 'fit-content' }}>
+          <div className="glass responsive-card-pad" style={{ height: 'fit-content' }}>
             <h3 style={{ marginBottom: '1.25rem', color: 'var(--primary)', fontSize: '1.35rem' }}>Create Table</h3>
             <form onSubmit={handleAddTable}>
               <div className="input-group">
@@ -754,8 +964,17 @@ export default function Admin() {
             </div>
 
             <div className="grid-cards">
-              {tables.sort((a,b) => a.number - b.number).map(table => {
-                const qrUrl = `${baseUrl}/user/${table.number}?token=${table.token}`;
+              {tables.length === 0 ? (
+                <div className="glass" style={{ gridColumn: '1 / -1', padding: '3.5rem 1.5rem', textAlign: 'center', color: 'var(--text-muted)', borderRadius: '16px' }}>
+                  <QrCode size={42} style={{ opacity: 0.5, marginBottom: '0.85rem' }} />
+                  <h4 style={{ margin: 0, fontSize: '1.15rem', color: 'var(--text-main)' }}>No dining tables yet</h4>
+                  <p style={{ margin: '0.5rem 0 0', fontSize: '0.85rem' }}>
+                    Use the "Create Table" form on the left to add your first table and generate instant QR codes!
+                  </p>
+                </div>
+              ) : (
+                tables.sort((a,b) => a.number - b.number).map(table => {
+                const qrUrl = `${baseUrl}/r/${slug}/table/${table.number}?token=${table.token}`;
                 const activeTableOrders = orders.filter(o => o.tableNo === table.number.toString() && !o.paid);
                 const isOccupied = activeTableOrders.length > 0;
                 const activeTotal = activeTableOrders.reduce((sum, o) => sum + o.total, 0);
@@ -776,7 +995,7 @@ export default function Admin() {
                     </div>
 
                     {/* Quick Seats Capacity Adjuster */}
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: 'rgba(0,0,0,0.25)', padding: '0.35rem 0.65rem', borderRadius: '10px', width: '100%', marginBottom: '0.85rem', border: '1px solid var(--glass-border)' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: 'var(--surface-subtle)', padding: '0.35rem 0.65rem', borderRadius: '10px', width: '100%', marginBottom: '0.85rem', border: '1px solid var(--glass-border)' }}>
                       <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
                         <Users size={12} /> Seats:
                       </span>
@@ -788,12 +1007,12 @@ export default function Admin() {
                             updateTable(table.id, { capacity: newCap });
                             sound.playTap();
                           }}
-                          style={{ background: 'rgba(255,255,255,0.1)', border: 'none', color: '#fff', width: '22px', height: '22px', borderRadius: '50%', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.85rem' }}
+                          style={{ background: 'var(--surface-badge)', border: '1px solid var(--glass-border)', color: 'var(--text-main)', width: '28px', height: '28px', borderRadius: '50%', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.95rem', fontWeight: 700 }}
                           title="Decrease seats"
                         >
                           -
                         </button>
-                        <span style={{ fontSize: '0.85rem', fontWeight: 800, minWidth: '22px', textAlign: 'center', color: 'var(--primary)' }}>
+                        <span style={{ fontSize: '0.88rem', fontWeight: 800, minWidth: '22px', textAlign: 'center', color: 'var(--primary)' }}>
                           {capacity}
                         </span>
                         <button
@@ -803,7 +1022,7 @@ export default function Admin() {
                             updateTable(table.id, { capacity: newCap });
                             sound.playTap();
                           }}
-                          style={{ background: 'rgba(255,255,255,0.1)', border: 'none', color: '#fff', width: '22px', height: '22px', borderRadius: '50%', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.85rem' }}
+                          style={{ background: 'var(--surface-badge)', border: '1px solid var(--glass-border)', color: 'var(--text-main)', width: '28px', height: '28px', borderRadius: '50%', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.95rem', fontWeight: 700 }}
                           title="Increase seats"
                         >
                           +
@@ -845,7 +1064,8 @@ export default function Admin() {
                     </div>
                   </div>
                 );
-              })}
+              })
+            )}
             </div>
           </div>
         </div>
@@ -866,21 +1086,21 @@ export default function Admin() {
               </div>
             ) : (
               orders.map(order => (
-                <div key={order.id} className="glass-panel" style={{ padding: '1.25rem 1.5rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
-                  <div style={{ flex: 1, minWidth: '240px' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '0.35rem' }}>
-                      <h4 style={{ fontSize: '1.2rem', margin: 0 }}>Table {order.tableNo}</h4>
-                      <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>ID #{order.id}</span>
+                <div key={order.id} className="glass-panel" style={{ padding: '1rem 1.15rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.85rem' }}>
+                  <div style={{ flex: '1 1 200px', minWidth: 0 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginBottom: '0.25rem', flexWrap: 'wrap' }}>
+                      <h4 style={{ fontSize: '1.1rem', margin: 0 }}>Table {order.tableNo}</h4>
+                      <span style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>ID #{order.id}</span>
                     </div>
-                    <span style={{ color: 'var(--text-muted)', fontSize: '0.8rem' }}>{new Date(order.timestamp).toLocaleString()}</span>
-                    <div style={{ marginTop: '0.5rem', fontSize: '0.9rem', color: 'var(--text-main)', fontWeight: 600 }}>
+                    <span style={{ color: 'var(--text-muted)', fontSize: '0.76rem' }}>{new Date(order.timestamp).toLocaleString()}</span>
+                    <div style={{ marginTop: '0.4rem', fontSize: '0.86rem', color: 'var(--text-main)', fontWeight: 600 }}>
                       {order.items.map(item => `${item.quantity}x ${item.name}`).join(', ')}
                     </div>
                   </div>
 
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
-                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '0.4rem' }}>
-                      <span style={{ fontSize: '1.35rem', fontWeight: 800 }} className="text-gradient">{formatPrice(order.total)}</span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap', marginLeft: 'auto' }}>
+                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '0.3rem' }}>
+                      <span style={{ fontSize: '1.2rem', fontWeight: 800 }} className="text-gradient">{formatPrice(order.total)}</span>
                       <span className={`badge badge-${order.status}`} style={{ textTransform: 'capitalize' }}>{order.status}</span>
                     </div>
 
@@ -890,12 +1110,12 @@ export default function Admin() {
                         sound.playTap();
                       }}
                       className="btn btn-secondary touch-target"
-                      style={{ padding: '0.5rem 0.85rem', fontSize: '0.82rem', gap: '0.4rem' }}
+                      style={{ padding: '0.45rem 0.8rem', fontSize: '0.8rem', gap: '0.35rem' }}
                       title="Send digital bill or print receipt"
                       aria-label={`Send bill receipt for Table ${order.tableNo}`}
                     >
-                      <Receipt size={16} color="var(--primary)" />
-                      <span>Send / Print Bill</span>
+                      <Receipt size={15} color="var(--primary)" />
+                      <span>Send / Print</span>
                     </button>
                   </div>
                 </div>
@@ -907,10 +1127,10 @@ export default function Admin() {
 
       {/* TAB 4: MERCHANT & SECURITY SETTINGS */}
       {activeTab === 'payment' && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '2rem' }}>
+        <div className="admin-settings-grid">
           
           {/* Merchant UPI Details */}
-          <div className="glass" style={{ padding: '2rem' }}>
+          <div className="glass responsive-card-pad">
             <h3 style={{ marginBottom: '1.5rem', color: 'var(--primary)' }}>Merchant Payment Setup</h3>
             <form onSubmit={(e) => {
               e.preventDefault();
@@ -963,13 +1183,13 @@ export default function Admin() {
           </div>
 
           {/* System Currency Settings */}
-          <div className="glass" style={{ padding: '2rem', height: 'fit-content' }}>
-            <h3 style={{ marginBottom: '1rem', color: 'var(--accent)' }}>System Currency</h3>
-            <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem', lineHeight: 1.5, marginBottom: '1.25rem' }}>
+          <div className="glass responsive-card-pad" style={{ height: 'fit-content' }}>
+            <h3 style={{ marginBottom: '0.75rem', color: 'var(--accent)' }}>System Currency</h3>
+            <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem', lineHeight: 1.5, marginBottom: '1.15rem' }}>
               Select the primary currency symbol for menu prices, guest checkout bills, and reporting logs.
             </p>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+            <div className="form-grid-2">
               {[
                 { symbol: '₹', code: 'INR', label: 'Indian Rupee (₹)' },
                 { symbol: '$', code: 'USD', label: 'US Dollar ($)' },
@@ -985,22 +1205,23 @@ export default function Admin() {
                     showToast(`Currency changed to ${item.label}`, 'success');
                   }}
                   style={{
-                    padding: '0.85rem 1rem',
+                    padding: '0.75rem 0.9rem',
                     borderRadius: '12px',
-                    border: currency === item.symbol ? '2px solid var(--primary)' : '1px solid var(--border)',
-                    background: currency === item.symbol ? 'var(--primary-glow)' : 'rgba(255,255,255,0.03)',
+                    border: currency === item.symbol ? '2px solid var(--primary)' : '1px solid var(--glass-border)',
+                    background: currency === item.symbol ? 'var(--primary-glow)' : 'var(--surface-subtle)',
                     color: 'var(--text-main)',
                     cursor: 'pointer',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'space-between',
+                    gap: '0.5rem',
                     fontWeight: 700,
-                    fontSize: '0.9rem',
+                    fontSize: '0.86rem',
                     transition: 'all 0.2s ease'
                   }}
                 >
                   <span>{item.label}</span>
-                  <span style={{ fontSize: '1.1rem', background: 'var(--primary)', color: 'white', width: '28px', height: '28px', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                  <span style={{ fontSize: '1.05rem', background: 'var(--primary)', color: 'var(--on-primary)', width: '28px', height: '28px', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                     {item.symbol}
                   </span>
                 </button>
@@ -1009,7 +1230,7 @@ export default function Admin() {
           </div>
 
           {/* Security PIN Settings (Admin & Kitchen) */}
-          <div className="glass" style={{ padding: '2rem', height: 'fit-content' }}>
+          <div className="glass responsive-card-pad" style={{ height: 'fit-content' }}>
             <h3 style={{ marginBottom: '1rem', color: 'var(--secondary)' }}>Security Passcodes</h3>
             <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem', lineHeight: 1.5, marginBottom: '1.5rem' }}>
               Manage access protection passcodes for both Admin Portal and Kitchen Display System.
@@ -1036,6 +1257,7 @@ export default function Admin() {
                 <input 
                   type="password" 
                   maxLength="6"
+                  autoComplete="new-password"
                   className="input-field" 
                   placeholder="e.g. 1234"
                   value={newPin}
@@ -1070,6 +1292,7 @@ export default function Admin() {
                 <input 
                   type="password" 
                   maxLength="6"
+                  autoComplete="new-password"
                   className="input-field" 
                   placeholder="e.g. 5678"
                   value={newKitchenPin}
@@ -1084,16 +1307,77 @@ export default function Admin() {
             </form>
           </div>
 
+          {/* Kitchen Access Restriction to Admin POS */}
+          <div className="glass responsive-card-pad" style={{ height: 'fit-content' }}>
+            <h3 style={{ marginBottom: '0.75rem', color: 'var(--primary)', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <ShieldCheck size={20} /> Kitchen Access Restriction
+            </h3>
+            <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem', lineHeight: 1.5, marginBottom: '1.25rem' }}>
+              Restrict kitchen staff and Kitchen KDS displays from accessing or unlocking the Admin POS terminal.
+            </p>
+
+            <div style={{ background: 'var(--surface-subtle)', padding: '1rem', borderRadius: '14px', border: '1px solid var(--glass-border)', display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
+                <div style={{ maxWidth: '420px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.25rem' }}>
+                    <div style={{ fontWeight: 800, fontSize: '1rem' }}>Restrict Kitchen from Admin POS</div>
+                    <span 
+                      className={`badge ${isKitchenRestricted ? 'badge-cancelled' : 'badge-completed'}`}
+                      style={{ fontSize: '0.72rem', padding: '0.2rem 0.5rem' }}
+                    >
+                      {isKitchenRestricted ? 'Kitchen Blocked' : 'Unrestricted'}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', lineHeight: 1.4 }}>
+                    {isKitchenRestricted 
+                      ? 'Enabled: Kitchen staff are strictly blocked from Admin POS. Kitchen passcodes are rejected, and Admin POS navigation links are hidden from Kitchen screens.'
+                      : 'Disabled: Kitchen staff can view navigation links to Admin POS and access using authorized passcodes.'}
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleToggleRestrictKitchenAccess}
+                  className={`btn ${isKitchenRestricted ? 'btn-danger' : 'btn-primary'} touch-target`}
+                  style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', padding: '0.6rem 1.2rem', fontWeight: 700 }}
+                  aria-pressed={isKitchenRestricted}
+                >
+                  <Lock size={16} />
+                  <span>{isKitchenRestricted ? 'Remove Restriction' : 'Restrict Kitchen Access'}</span>
+                </button>
+              </div>
+
+              {isKitchenRestricted && (
+                <div style={{ 
+                  background: 'rgba(239, 68, 68, 0.08)', 
+                  border: '1px solid rgba(239, 68, 68, 0.25)', 
+                  borderRadius: '10px', 
+                  padding: '0.75rem 1rem',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '0.6rem',
+                  fontSize: '0.8rem',
+                  color: 'var(--danger)'
+                }}>
+                  <ShieldCheck size={18} style={{ flexShrink: 0 }} />
+                  <span>
+                    <strong>Isolation Enforced:</strong> Kitchen staff cannot access or unlock Admin POS. Entering the Kitchen PIN on Admin POS will be rejected. Only managers with the Admin Master PIN may enter.
+                  </span>
+                </div>
+              )}
+            </div>
+          </div>
+
           {/* Table Service & Dining Feature Settings */}
-          <div className="glass" style={{ padding: '2rem', height: 'fit-content' }}>
-            <h3 style={{ marginBottom: '1rem', color: 'var(--warning)', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+          <div className="glass responsive-card-pad" style={{ height: 'fit-content' }}>
+            <h3 style={{ marginBottom: '0.75rem', color: 'var(--warning)', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
               <Bell size={20} /> Table Service & Waiter Calls
             </h3>
-            <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem', lineHeight: 1.5, marginBottom: '1.5rem' }}>
+            <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem', lineHeight: 1.5, marginBottom: '1.25rem' }}>
               Enable or disable the instant "Call Waiter" and table assistance feature on the customer dining menu.
             </p>
 
-            <div style={{ background: 'rgba(0,0,0,0.25)', padding: '1.25rem', borderRadius: '14px', border: '1px solid var(--glass-border)', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+            <div style={{ background: 'var(--surface-subtle)', padding: '1rem', borderRadius: '14px', border: '1px solid var(--glass-border)', display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
                 <div>
                   <div style={{ fontWeight: 800, fontSize: '1rem' }}>Customer "Call Waiter" Button</div>
@@ -1146,6 +1430,8 @@ export default function Admin() {
           paymentUrl: paymentDetails.paymentUrl
         });
 
+        /*
+        // WhatsApp and SMS functions temporarily commented out
         const handleAdminSendWhatsApp = () => {
           if (!adminReceiptPhone.trim()) {
             showToast('Please enter customer phone number.', 'warning');
@@ -1165,6 +1451,7 @@ export default function Admin() {
           sendViaSMS(adminReceiptPhone, orderReceiptText);
           showToast(`SMS receipt prepared for Table ${receiptModalOrder.tableNo}!`, 'success');
         };
+        */
 
         const getAdminOrderData = () => ({
           restaurantName: paymentDetails.name || 'Aura Dining & Lounge',
@@ -1239,10 +1526,10 @@ export default function Admin() {
         };
 
         return (
-          <div className="drawer-backdrop" style={{ justifyContent: 'center', alignItems: 'center' }} onClick={() => setReceiptModalOrder(null)}>
+          <div className="modal-backdrop" onClick={() => setReceiptModalOrder(null)}>
             <div 
-              className="glass" 
-              style={{ maxWidth: '480px', width: '92%', padding: '1.75rem', display: 'flex', flexDirection: 'column', gap: '1.25rem' }} 
+              className="modal-content" 
+              style={{ maxWidth: '480px', padding: '1.5rem', display: 'flex', flexDirection: 'column', gap: '1.1rem' }} 
               onClick={e => e.stopPropagation()}
               role="dialog"
               aria-modal="true"
@@ -1265,7 +1552,7 @@ export default function Admin() {
               </div>
 
               {/* Order Quick Summary */}
-              <div style={{ background: 'rgba(0,0,0,0.25)', padding: '0.75rem 1rem', borderRadius: '10px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div style={{ background: 'var(--surface-subtle)', border: '1px solid var(--glass-border)', padding: '0.75rem 1rem', borderRadius: '10px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <div>
                   <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Order ID: #{receiptModalOrder.id}</span>
                   <div style={{ fontSize: '0.85rem', fontWeight: 600 }}>{receiptModalOrder.items.length} items</div>
@@ -1280,14 +1567,15 @@ export default function Admin() {
                 type="button"
                 onClick={handleAdminSharePdf}
                 className="btn btn-primary touch-target"
-                style={{ width: '100%', padding: '0.65rem 1rem', fontSize: '0.9rem', fontWeight: 800, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem', background: 'linear-gradient(135deg, var(--primary), var(--secondary))', color: 'var(--bg-darker)', boxShadow: '0 4px 15px var(--primary-glow)' }}
+                style={{ width: '100%', padding: '0.65rem 1rem', fontSize: '0.9rem', fontWeight: 800, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem' }}
                 title="Share official PDF Invoice directly to WhatsApp, AirDrop, Telegram, or other apps"
               >
                 <Share2 size={17} />
                 <span>Share Bill as PDF</span>
               </button>
 
-              {/* Mode Selector Tabs */}
+              {/* 
+              // Mode Selector Tabs (Commented out WhatsApp/SMS)
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.35rem', background: 'rgba(0,0,0,0.3)', padding: '0.25rem', borderRadius: '10px' }}>
                 <button
                   type="button"
@@ -1306,8 +1594,10 @@ export default function Admin() {
                   <Mail size={14} /> Email ID
                 </button>
               </div>
+              */}
 
-              {/* Phone Sender */}
+              {/* 
+              // Phone Sender (Commented out)
               {adminReceiptTab === 'phone' ? (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
                   <div className="input-group">
@@ -1345,64 +1635,65 @@ export default function Admin() {
                   </div>
                 </div>
               ) : (
-                /* Email Sender */
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-                  <div className="input-group">
-                    <label style={{ fontSize: '0.75rem' }}>Customer Email Address</label>
-                    <div style={{ position: 'relative' }}>
-                      <Mail size={16} color="var(--text-muted)" style={{ position: 'absolute', left: '0.85rem', top: '50%', transform: 'translateY(-50%)' }} />
-                      <input
-                        type="email"
-                        className="input-field"
-                        style={{ paddingLeft: '2.5rem', fontSize: '0.85rem' }}
-                        placeholder="e.g. customer@example.com"
-                        value={adminReceiptEmail}
-                        onChange={e => setAdminReceiptEmail(e.target.value)}
-                      />
-                    </div>
+              */}
+
+              {/* Email Sender */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+                <div className="input-group">
+                  <label style={{ fontSize: '0.75rem' }}>Customer Email Address</label>
+                  <div style={{ position: 'relative' }}>
+                    <Mail size={16} color="var(--text-muted)" style={{ position: 'absolute', left: '0.85rem', top: '50%', transform: 'translateY(-50%)' }} />
+                    <input
+                      type="email"
+                      className="input-field"
+                      style={{ paddingLeft: '2.5rem', fontSize: '0.85rem' }}
+                      placeholder="e.g. customer@example.com"
+                      value={adminReceiptEmail}
+                      onChange={e => setAdminReceiptEmail(e.target.value)}
+                    />
                   </div>
+                </div>
 
-                    <div style={{ background: 'rgba(224, 168, 77, 0.1)', border: '1px solid rgba(224, 168, 77, 0.3)', padding: '0.5rem 0.75rem', borderRadius: '8px', fontSize: '0.78rem', color: 'var(--primary)' }}>
-                      📄 Generates official itemized <strong>PDF Tax Invoice</strong> for customer's email.
-                    </div>
+                <div style={{ background: 'rgba(224, 168, 77, 0.1)', border: '1px solid rgba(224, 168, 77, 0.3)', padding: '0.5rem 0.75rem', borderRadius: '8px', fontSize: '0.78rem', color: 'var(--primary)' }}>
+                  📄 Generates official itemized <strong>PDF Tax Invoice</strong> for customer's email.
+                </div>
 
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
-                      <button
-                        type="button"
-                        onClick={() => handleAdminSendEmail('gmail')}
-                        className="btn btn-primary touch-target"
-                        style={{ width: '100%', padding: '0.6rem', fontSize: '0.85rem', gap: '0.45rem', background: '#ea4335', borderColor: '#ea4335', color: '#fff' }}
-                        title="Generate PDF & open pre-filled bill in Gmail web composer"
-                      >
-                        <Mail size={16} /> Send PDF Bill to Gmail
-                      </button>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+                  <button
+                    type="button"
+                    onClick={() => handleAdminSendEmail('gmail')}
+                    className="btn btn-primary touch-target"
+                    style={{ width: '100%', padding: '0.6rem', fontSize: '0.85rem', gap: '0.45rem', background: '#ea4335', borderColor: '#ea4335', color: '#fff' }}
+                    title="Generate PDF & open pre-filled bill in Gmail web composer"
+                  >
+                    <Mail size={16} /> Send PDF Bill to Gmail
+                  </button>
 
-                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.45rem' }}>
-                        <button
-                          type="button"
-                          onClick={() => handleAdminSendEmail('mailto')}
-                          className="btn btn-secondary touch-target"
-                          style={{ padding: '0.45rem', fontSize: '0.78rem', gap: '0.35rem' }}
-                          title="Generate PDF & open system default mail application"
-                        >
-                          <Mail size={14} /> Mail App
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleAdminSendEmail('outlook')}
-                          className="btn btn-secondary touch-target"
-                          style={{ padding: '0.45rem', fontSize: '0.78rem', gap: '0.35rem' }}
-                          title="Generate PDF & open in Outlook web composer"
-                        >
-                          <Mail size={14} /> Outlook Web
-                        </button>
-                      </div>
-                    </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.45rem' }}>
+                    <button
+                      type="button"
+                      onClick={() => handleAdminSendEmail('mailto')}
+                      className="btn btn-secondary touch-target"
+                      style={{ padding: '0.45rem', fontSize: '0.78rem', gap: '0.35rem' }}
+                      title="Generate PDF & open system default mail application"
+                    >
+                      <Mail size={14} /> Mail App
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleAdminSendEmail('outlook')}
+                      className="btn btn-secondary touch-target"
+                      style={{ padding: '0.45rem', fontSize: '0.78rem', gap: '0.35rem' }}
+                      title="Generate PDF & open in Outlook web composer"
+                    >
+                      <Mail size={14} /> Outlook Web
+                    </button>
                   </div>
-                )}
+                </div>
+              </div>
 
               {/* Utility Download PDF, Print & Copy */}
-              <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr 1fr', gap: '0.4rem' }}>
+              <div className="receipt-action-grid" style={{ marginTop: 0 }}>
                 <button
                   type="button"
                   onClick={handleAdminDownloadPdf}

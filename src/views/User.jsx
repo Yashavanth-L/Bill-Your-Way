@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
-import { useMenu, useOrders, usePaymentDetails, useTables, useCurrency, useServiceRequests, useRestaurantSettings } from '../hooks/useStore';
-import { ShoppingCart, Plus, Minus, Send, QrCode, CreditCard, Clock, Copy, Check, AlertTriangle, Search, Filter, Info, Users, Heart, Sparkles, CheckCircle2, ChevronRight, X, Bell, UtensilsCrossed, HelpCircle, ShieldCheck, Mail, Phone, MessageSquare, Printer, Share2, FileText, ChevronDown, ChevronUp, FileDown } from 'lucide-react';
+import { useServiceRequests, useRestaurantSettings } from '../hooks/useStore';
+import { useTenant, useTenantMenu, useTenantOrders, useTenantTables } from '../hooks/useTenantStore';
+import { ShoppingCart, Plus, Minus, Send, QrCode, CreditCard, Clock, Copy, Check, AlertTriangle, Search, Filter, Info, Users, Heart, Sparkles, CheckCircle2, ChevronRight, X, Bell, UtensilsCrossed, HelpCircle, ShieldCheck, Mail, Phone, MessageSquare, Printer, Share2, FileText, ChevronDown, ChevronUp, FileDown, Lock } from 'lucide-react';
 import { useParams, useSearchParams, Link } from 'react-router-dom';
 import { showToast } from '../utils/toast';
 import { sound } from '../utils/sound';
@@ -26,33 +27,81 @@ const instructionPresets = [
 ];
 
 export default function User() {
-  const { menu } = useMenu();
-  const { placeOrder, orders } = useOrders();
-  const { paymentDetails } = usePaymentDetails();
-  const { tables } = useTables();
-  const { currency, formatPrice } = useCurrency();
+  const { restaurantSlug, tableNo } = useParams();
+  const { restaurant, effectiveSlug, isLoaded, isNotFound, currency } = useTenant(restaurantSlug || 'aura-dining');
+  const slug = restaurantSlug || effectiveSlug || 'aura-dining';
+  const { menu } = useTenantMenu(slug);
+  const { orders, addOrder } = useTenantOrders(slug);
+  const { tables } = useTenantTables(slug);
+  const paymentDetails = restaurant?.paymentDetails || {
+    name: restaurant?.name || 'Restaurant',
+    paymentUrl: `upi://pay?pa=${slug}@upi&pn=${encodeURIComponent(restaurant?.name || 'Restaurant')}`,
+    qrImageUrl: ''
+  };
+
+  const formatPrice = (amount) => {
+    const num = typeof amount === 'number' ? amount : parseFloat(amount) || 0;
+    return `${currency}${num.toFixed(2)}`;
+  };
+
+  const placeOrder = (tNo, items, note = '') => {
+    const total = items.reduce((sum, item) => sum + (item.price * item.quantity), 0);
+    const totalPrepTime = items.reduce((max, item) => Math.max(max, item.prepTime || 10), 0);
+    addOrder({
+      tableNo: tNo,
+      items,
+      total,
+      totalPrepTime,
+      note,
+      status: 'pending'
+    });
+    sound.playOrderPlaced();
+  };
+
   const { requestService } = useServiceRequests();
   const { waiterCallEnabled } = useRestaurantSettings();
-  const { tableNo } = useParams();
   const [searchParams] = useSearchParams();
   const token = searchParams.get('token');
   
   const searchInputRef = useRef(null);
 
-  const tableOrders = orders.filter(o => o.tableNo === tableNo && !o.paid);
-  const allDelivered = tableOrders.length > 0 && tableOrders.every(o => o.status === 'delivered');
+  const safeOrders = orders || [];
+  const safeMenu = menu || [];
+  const safeTables = tables || [];
+
+  const tableOrders = safeOrders.filter(o => o && String(o.tableNo) === String(tableNo) && !o.paid);
+  const allDelivered = tableOrders.length > 0 && tableOrders.every(o => o && o.status === 'delivered');
   
   const [cart, setCart] = useState([]);
   const [cartNotes, setCartNotes] = useState('');
+
+  // Automatically sync cart items with latest menu prices
+  useEffect(() => {
+    if (!menu || menu.length === 0 || cart.length === 0) return;
+    setCart(prevCart => {
+      let hasChange = false;
+      const synced = prevCart.map(cartItem => {
+        const menuItem = menu.find(m => String(m.id) === String(cartItem.id));
+        if (menuItem && Number(menuItem.price) !== Number(cartItem.price)) {
+          hasChange = true;
+          return { ...cartItem, price: Number(menuItem.price) };
+        }
+        return cartItem;
+      });
+      return hasChange ? synced : prevCart;
+    });
+  }, [menu]);
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [searchQuery, setSearchQuery] = useState('');
   const [filterVeg, setFilterVeg] = useState(false);
+  const [filterNonVeg, setFilterNonVeg] = useState(false);
   const [filterSpicy, setFilterSpicy] = useState(false);
   const [filterGF, setFilterGF] = useState(false);
   const [selectedItemModal, setSelectedItemModal] = useState(null);
   
-  // Mobile Cart Drawer State
+  // Mobile Cart Drawer & Live Order Tracker State
   const [isCartDrawerOpen, setIsCartDrawerOpen] = useState(false);
+  const [isTrackerModalOpen, setIsTrackerModalOpen] = useState(false);
 
   // Call Waiter / Service Modal State
   const [isServiceModalOpen, setIsServiceModalOpen] = useState(false);
@@ -62,7 +111,7 @@ export default function User() {
   // Digital Receipt Sender States
   const [receiptPhone, setReceiptPhone] = useState('');
   const [receiptEmail, setReceiptEmail] = useState('');
-  const [receiptTab, setReceiptTab] = useState('phone'); // 'phone' | 'email'
+  const [receiptTab, setReceiptTab] = useState('email'); // 'email' (WhatsApp/SMS commented out)
   const [showReceiptPreview, setShowReceiptPreview] = useState(false);
   const [receiptCopied, setReceiptCopied] = useState(false);
 
@@ -104,12 +153,62 @@ export default function User() {
         setSelectedItemModal(null);
         setIsServiceModalOpen(false);
         setIsCartDrawerOpen(false);
+        setIsTrackerModalOpen(false);
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
+
+  // LOADING STATE WHILE FETCHING FROM CLOUD
+  if (!isLoaded && !restaurant) {
+    return (
+      <div className="container animate-fade-in" style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '60vh' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '1rem', color: 'var(--text-muted)' }}>
+          <Sparkles size={32} className="animate-pulse" color="var(--primary)" />
+          <span>Loading dining menu...</span>
+        </div>
+      </div>
+    );
+  }
+
+  // IF RESTAURANT IS NOT FOUND OR DELETED
+  if (isNotFound) {
+    return (
+      <div className="container animate-fade-in" style={{ maxWidth: '520px', margin: '4rem auto', textAlign: 'center', padding: '1rem' }}>
+        <div className="glass" style={{ padding: '3rem 2rem', borderRadius: '24px', boxShadow: '0 20px 60px rgba(0,0,0,0.5)' }}>
+          <div style={{ width: '64px', height: '64px', borderRadius: '20px', background: 'rgba(239, 68, 68, 0.15)', color: 'var(--danger)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 1.5rem' }}>
+            <AlertTriangle size={32} />
+          </div>
+          <h2 style={{ fontSize: '1.75rem', marginBottom: '0.75rem' }}>Restaurant Not Found</h2>
+          <p style={{ color: 'var(--text-muted)', fontSize: '0.95rem', lineHeight: 1.6, marginBottom: '2rem' }}>
+            The dining establishment <strong>"{slug}"</strong> does not exist or has been removed from the platform.
+          </p>
+          <Link to="/" className="btn btn-primary touch-target" style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem', padding: '0.75rem 1.5rem', borderRadius: '14px' }}>
+            Return to Platform
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  // IF RESTAURANT IS PAUSED BY SUPER ADMIN
+  if (restaurant && !restaurant.isActive) {
+    return (
+      <div className="container animate-fade-in" style={{ maxWidth: '520px', margin: '4rem auto', textAlign: 'center', padding: '1rem' }}>
+        <div className="glass" style={{ padding: '3rem 2rem', borderRadius: '24px', boxShadow: '0 20px 60px rgba(0,0,0,0.5)' }}>
+          <div style={{ width: '64px', height: '64px', borderRadius: '20px', background: 'rgba(234, 179, 8, 0.15)', color: 'var(--warning)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 1.5rem' }}>
+            <Clock size={32} />
+          </div>
+          <h2 style={{ fontSize: '1.75rem', marginBottom: '0.75rem' }}>Service Paused</h2>
+          <p style={{ color: 'var(--text-muted)', fontSize: '0.95rem', lineHeight: 1.6, marginBottom: '2rem' }}>
+            <strong>{restaurant.name}</strong> is currently not accepting digital orders. Please ask your server for assistance.
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   if (!tableNo) {
     return (
@@ -123,26 +222,30 @@ export default function User() {
             Scan the QR code on your dining table to open the live interactive menu and place orders.
           </p>
 
-          <div style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: '0.75rem' }}>
-            OR SELECT A DEMO TABLE TO TEST:
-          </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '0.75rem', width: '100%' }}>
-            {tables.map(t => (
-              <Link 
-                key={t.id} 
-                to={`/user/${t.number}?token=${t.token}`} 
-                onClick={() => sound.playTap()}
-                className="btn btn-secondary touch-target"
-                style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.2rem', padding: '0.75rem' }}
-                aria-label={`Select demo Table ${t.number}, ${t.capacity || 4} guests`}
-              >
-                <span style={{ fontWeight: 800 }}>Table {t.number}</span>
-                <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
-                  <Users size={12} /> {t.capacity || 4} Guests
-                </span>
-              </Link>
-            ))}
-          </div>
+          {tables.length > 0 && (
+            <>
+              <div style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: '0.75rem' }}>
+                OR SELECT A DEMO TABLE TO TEST:
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '0.75rem', width: '100%' }}>
+                {tables.map(t => (
+                  <Link 
+                    key={t.id} 
+                    to={`/r/${slug}/table/${t.number}?token=${t.token}`} 
+                    onClick={() => sound.playTap()}
+                    className="btn btn-secondary touch-target"
+                    style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.2rem', padding: '0.75rem' }}
+                    aria-label={`Select demo Table ${t.number}, ${t.capacity || 4} guests`}
+                  >
+                    <span style={{ fontWeight: 800 }}>Table {t.number}</span>
+                    <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
+                      <Users size={12} /> {t.capacity || 4} Guests
+                    </span>
+                  </Link>
+                ))}
+              </div>
+            </>
+          )}
         </div>
       </div>
     );
@@ -164,7 +267,7 @@ export default function User() {
           </p>
           {tables.length > 0 && (
             <Link 
-              to={`/user/${tables[0].number}?token=${tables[0].token}`} 
+              to={`/r/${slug}/table/${tables[0].number}?token=${tables[0].token}`} 
               onClick={() => sound.playTap()}
               className="btn btn-primary touch-target"
             >
@@ -177,17 +280,19 @@ export default function User() {
   }
 
   // Filter Categories
-  const categories = ['All', ...new Set(menu.map(item => item.category))];
+  const categories = ['All', ...new Set(safeMenu.map(item => item?.category).filter(Boolean))];
 
   // Filter Items
-  const filteredMenu = menu.filter(item => {
+  const filteredMenu = safeMenu.filter(item => {
+    if (!item) return false;
     const matchesCat = selectedCategory === 'All' || item.category === selectedCategory;
-    const matchesSearch = item.name.toLowerCase().includes(searchQuery.toLowerCase()) || 
+    const matchesSearch = (item.name || '').toLowerCase().includes(searchQuery.toLowerCase()) || 
                           (item.description && item.description.toLowerCase().includes(searchQuery.toLowerCase()));
     const matchesVeg = !filterVeg || item.isVeg;
+    const matchesNonVeg = !filterNonVeg || !item.isVeg;
     const matchesSpicy = !filterSpicy || item.isSpicy;
     const matchesGF = !filterGF || item.isGF;
-    return matchesCat && matchesSearch && matchesVeg && matchesSpicy && matchesGF;
+    return matchesCat && matchesSearch && matchesVeg && matchesNonVeg && matchesSpicy && matchesGF;
   });
 
   const addToCart = (item) => {
@@ -285,6 +390,8 @@ export default function User() {
     paymentUrl: paymentDetails.paymentUrl
   });
 
+  /*
+  // WhatsApp and SMS functions temporarily commented out
   const handleSendWhatsApp = () => {
     if (!receiptPhone.trim()) {
       showToast('Please enter customer mobile number for WhatsApp receipt.', 'warning');
@@ -304,6 +411,7 @@ export default function User() {
     sendViaSMS(receiptPhone, receiptContent);
     showToast(`SMS receipt prepared for ${receiptPhone}!`, 'success');
   };
+  */
 
   const getReceiptOrderData = () => ({
     restaurantName: paymentDetails.name || 'Aura Dining & Lounge',
@@ -539,14 +647,14 @@ export default function User() {
               </a>
             )}
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', background: 'rgba(255,255,255,0.08)', padding: '0.4rem 0.65rem', borderRadius: '8px', justifyContent: 'space-between' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', background: 'var(--surface-badge)', padding: '0.4rem 0.65rem', borderRadius: '8px', justifyContent: 'space-between', border: '1px solid var(--glass-border)' }}>
               <span style={{ fontFamily: 'monospace', fontSize: '0.75rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--text-muted)' }}>
                 {paymentDetails.paymentUrl || `upi://pay?pa=${paymentDetails.upiId}&am=${grandTotal}`}
               </span>
               <button
                 onClick={handleCopy}
                 className="touch-target"
-                style={{ background: 'none', border: 'none', color: 'var(--accent)', cursor: 'pointer', padding: '0.2rem', display: 'flex', flexShrink: 0 }}
+                style={{ background: 'none', border: 'none', color: 'var(--accent)', cursor: 'pointer', padding: '0.2rem', display: 'flex', flexShrink: 0, minHeight: '32px', minWidth: '32px' }}
                 title="Copy Payment Link"
                 aria-label="Copy Payment Link"
               >
@@ -563,7 +671,7 @@ export default function User() {
             type="button"
             onClick={handleSharePdf}
             className="btn btn-primary touch-target"
-            style={{ width: '100%', padding: '0.65rem 1rem', fontSize: '0.9rem', fontWeight: 800, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem', marginBottom: '1.15rem', background: 'linear-gradient(135deg, var(--primary), var(--secondary))', color: 'var(--bg-darker)', boxShadow: '0 4px 15px var(--primary-glow)' }}
+            style={{ width: '100%', padding: '0.65rem 1rem', fontSize: '0.9rem', fontWeight: 800, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem', marginBottom: '1.15rem' }}
             title="Share official PDF Invoice directly to WhatsApp, Telegram, AirDrop, or other apps"
           >
             <Share2 size={17} />
@@ -575,7 +683,8 @@ export default function User() {
             <h5 style={{ margin: 0, fontSize: '0.92rem' }}>Send or Download Invoice</h5>
           </div>
 
-          {/* Mode Selector Tabs */}
+          {/* 
+          // Mode Selector Tabs (Commented out WhatsApp/SMS)
           <div className="digital-receipt-tabs-bar">
             <button
               type="button"
@@ -594,8 +703,10 @@ export default function User() {
               <Mail size={14} /> Email ID
             </button>
           </div>
+          */}
 
-          {/* PHONE / WHATSAPP / SMS SENDER */}
+          {/* 
+          // PHONE / WHATSAPP / SMS SENDER (Commented out)
           {receiptTab === 'phone' ? (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
               <div className="input-group">
@@ -632,62 +743,60 @@ export default function User() {
                 </button>
               </div>
             </div>
-          ) : (
-            /* EMAIL SENDER */
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
-              <div className="input-group">
-                <label style={{ fontSize: '0.75rem' }}>Customer Email Address</label>
-                <div style={{ position: 'relative' }}>
-                  <Mail size={15} color="var(--text-muted)" style={{ position: 'absolute', left: '0.85rem', top: '50%', transform: 'translateY(-50%)' }} />
-                  <input
-                    type="email"
-                    className="input-field"
-                    style={{ paddingLeft: '2.4rem', fontSize: '0.85rem', height: '40px' }}
-                    placeholder="e.g. customer@example.com"
-                    value={receiptEmail}
-                    onChange={e => setReceiptEmail(e.target.value)}
-                  />
-                </div>
-              </div>
-
-              <div style={{ background: 'rgba(224, 168, 77, 0.1)', border: '1px solid rgba(224, 168, 77, 0.3)', padding: '0.45rem 0.65rem', borderRadius: '8px', fontSize: '0.75rem', color: 'var(--primary)' }}>
-                📄 Generates official itemized <strong>PDF Tax Invoice</strong> for customer.
-              </div>
-
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
-                <button
-                  type="button"
-                  onClick={() => handleSendEmail('gmail')}
-                  className="btn btn-primary touch-target"
-                  style={{ width: '100%', padding: '0.55rem', fontSize: '0.82rem', gap: '0.45rem', background: '#ea4335', borderColor: '#ea4335', color: '#fff' }}
-                  title="Generate PDF & open pre-filled bill in Gmail web composer"
-                >
-                  <Mail size={15} /> Send PDF Bill to Gmail
-                </button>
-
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.45rem' }}>
-                  <button
-                    type="button"
-                    onClick={() => handleSendEmail('mailto')}
-                    className="btn btn-secondary touch-target"
-                    style={{ padding: '0.45rem', fontSize: '0.78rem', gap: '0.35rem' }}
-                    title="Generate PDF & open system default mail app"
-                  >
-                    <Mail size={14} /> Mail App
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleSendEmail('outlook')}
-                    className="btn btn-secondary touch-target"
-                    style={{ padding: '0.45rem', fontSize: '0.78rem', gap: '0.35rem' }}
-                    title="Generate PDF & open in Outlook web composer"
-                  >
-                    <Mail size={14} /> Outlook Web
-                  </button>
-                </div>
+          {/* EMAIL SENDER */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+            <div className="input-group">
+              <label style={{ fontSize: '0.75rem' }}>Customer Email Address</label>
+              <div style={{ position: 'relative' }}>
+                <Mail size={15} color="var(--text-muted)" style={{ position: 'absolute', left: '0.85rem', top: '50%', transform: 'translateY(-50%)' }} />
+                <input
+                  type="email"
+                  className="input-field"
+                  style={{ paddingLeft: '2.4rem', fontSize: '0.85rem', height: '40px' }}
+                  placeholder="e.g. customer@example.com"
+                  value={receiptEmail}
+                  onChange={e => setReceiptEmail(e.target.value)}
+                />
               </div>
             </div>
-          )}
+
+            <div style={{ background: 'rgba(224, 168, 77, 0.1)', border: '1px solid rgba(224, 168, 77, 0.3)', padding: '0.45rem 0.65rem', borderRadius: '8px', fontSize: '0.75rem', color: 'var(--primary)' }}>
+              📄 Generates official itemized <strong>PDF Tax Invoice</strong> for customer.
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+              <button
+                type="button"
+                onClick={() => handleSendEmail('gmail')}
+                className="btn btn-primary touch-target"
+                style={{ width: '100%', padding: '0.55rem', fontSize: '0.82rem', gap: '0.45rem', background: '#ea4335', borderColor: '#ea4335', color: '#fff' }}
+                title="Generate PDF & open pre-filled bill in Gmail web composer"
+              >
+                <Mail size={15} /> Send PDF Bill to Gmail
+              </button>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.45rem' }}>
+                <button
+                  type="button"
+                  onClick={() => handleSendEmail('mailto')}
+                  className="btn btn-secondary touch-target"
+                  style={{ padding: '0.45rem', fontSize: '0.78rem', gap: '0.35rem' }}
+                  title="Generate PDF & open system default mail app"
+                >
+                  <Mail size={14} /> Mail App
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSendEmail('outlook')}
+                  className="btn btn-secondary touch-target"
+                  style={{ padding: '0.45rem', fontSize: '0.78rem', gap: '0.35rem' }}
+                  title="Generate PDF & open in Outlook web composer"
+                >
+                  <Mail size={14} /> Outlook Web
+                </button>
+              </div>
+            </div>
+          </div>
 
           {/* Auxiliary Download PDF, Print & Copy Actions */}
           <div className="receipt-action-grid">
@@ -754,30 +863,117 @@ export default function User() {
     );
   };
 
+  const renderOrderTrackerContent = (isModalMode = false) => (
+    <>
+      {/* List of active orders for this table */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', marginBottom: '1.25rem', maxHeight: isModalMode ? '52dvh' : '350px', overflowY: 'auto' }}>
+        {tableOrders.map(order => {
+          let timeRemaining = null;
+          if (order.status === 'preparing' && order.prepStartTime) {
+            const elapsedMs = now - order.prepStartTime;
+            const totalPrepMs = (order.totalPrepTime || 10) * 60 * 1000;
+            const remainingMs = Math.max(0, totalPrepMs - elapsedMs);
+            const mins = Math.floor(remainingMs / 60000);
+            const secs = Math.floor((remainingMs % 60000) / 1000);
+            timeRemaining = `${mins}:${secs.toString().padStart(2, '0')}`;
+          }
+
+          const steps = ['pending', 'preparing', 'ready', 'delivered'];
+          const currentStepIdx = steps.indexOf(order.status);
+
+          return (
+            <div key={order.id} className="glass-panel" style={{ padding: '0.95rem', background: 'var(--surface-subtle)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.45rem', gap: '0.5rem' }}>
+                <span style={{ fontWeight: 800, fontSize: '0.95rem' }}>Order #{order.id.slice(-4)}</span>
+                <span className={`badge badge-${order.status}`} style={{ textTransform: 'capitalize' }}>{order.status}</span>
+              </div>
+
+              <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '0.7rem' }}>
+                {order.items.map(i => `${i.quantity}x ${i.name}`).join(', ')}
+              </div>
+
+              {/* Visual Stepper */}
+              <div className="order-stepper" aria-label={`Order status: ${order.status}`}>
+                {steps.map((st, idx) => (
+                  <div key={st} className={`step-item ${idx <= currentStepIdx ? 'completed' : ''} ${idx === currentStepIdx ? 'active' : ''}`}>
+                    <div className="step-circle">
+                      {idx < currentStepIdx ? <CheckCircle2 size={15} /> : idx + 1}
+                    </div>
+                    <span className="step-label" style={{ textTransform: 'capitalize' }}>{st}</span>
+                  </div>
+                ))}
+              </div>
+
+              {timeRemaining && (
+                <div style={{ marginTop: '0.7rem', background: 'rgba(6, 182, 212, 0.14)', border: '1px solid rgba(6, 182, 212, 0.3)', padding: '0.4rem 0.7rem', borderRadius: '8px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', color: 'var(--accent)', fontSize: '0.82rem', fontWeight: 700 }}>
+                  <span>Chef Preparing Order...</span>
+                  <span style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                    <Clock size={14} /> {timeRemaining}
+                  </span>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Close Table & Split Bill Action */}
+      {!isTableClosed ? (
+        <button 
+          onClick={() => {
+            sound.playTap();
+            setIsTableClosed(true);
+            setIsTrackerModalOpen(false);
+            setIsBillModalOpen(true);
+          }}
+          className={`btn ${allDelivered ? 'btn-danger' : 'btn-primary'} touch-target`}
+          style={{ width: '100%' }}
+          aria-label="Request bill and settle payment"
+        >
+          <CreditCard size={18} /> Request Bill & Pay ({formatPrice(tableTotalRaw)})
+        </button>
+      ) : isModalMode ? (
+        <button
+          onClick={() => {
+            sound.playTap();
+            setIsTrackerModalOpen(false);
+            setIsBillModalOpen(true);
+          }}
+          className="btn btn-primary touch-target"
+          style={{ width: '100%' }}
+        >
+          <CreditCard size={18} /> View Bill & Pay ({formatPrice(tableTotalRaw)})
+        </button>
+      ) : (
+        renderBillingModule(false)
+      )}
+    </>
+  );
+
   return (
-    <div className="container animate-fade-in" style={{ paddingBottom: '6rem' }}>
+    <div className="container animate-fade-in page-bottom-spacer">
       
       {/* Sleek Dining Table Header Banner */}
-      <div className="glass user-header-glass" style={{ padding: '1rem 1.4rem', marginBottom: '1.25rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-          <div style={{ background: 'linear-gradient(135deg, var(--primary), var(--secondary))', color: 'var(--bg-darker)', padding: '0.45rem 0.85rem', borderRadius: '12px', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '0.45rem', boxShadow: '0 4px 15px var(--primary-glow)', fontSize: '0.88rem' }}>
-            <Sparkles size={15} />
+      <div className="glass user-header-glass" style={{ padding: '0.85rem 1.25rem', marginBottom: '1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.65rem' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', minWidth: 0 }}>
+          <div className="table-badge-header" style={{ background: 'linear-gradient(135deg, var(--primary), var(--secondary))', color: 'var(--on-primary)', padding: '0.4rem 0.8rem', borderRadius: '11px', fontWeight: 800, display: 'inline-flex', alignItems: 'center', gap: '0.4rem', boxShadow: '0 4px 12px var(--primary-glow)', fontSize: '0.86rem', whiteSpace: 'nowrap' }}>
+            <Sparkles size={14} />
             <span>Table {tableNo}</span>
           </div>
           {table && (
-            <span style={{ fontSize: '0.75rem', background: 'rgba(255,255,255,0.06)', padding: '0.2rem 0.55rem', borderRadius: '9999px', display: 'inline-flex', alignItems: 'center', gap: '0.25rem', fontWeight: 600, color: 'var(--text-muted)' }}>
+            <span style={{ fontSize: '0.75rem', background: 'var(--surface-badge)', padding: '0.25rem 0.55rem', borderRadius: '9999px', display: 'inline-flex', alignItems: 'center', gap: '0.25rem', fontWeight: 600, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
               <Users size={12} /> {table.capacity || 4} Seats
             </span>
           )}
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+        <div className="user-header-right">
           {/* Quick Call Waiter Header Action (Shown only when enabled by Admin) */}
           {waiterCallEnabled && (
             <button 
               onClick={() => { setIsServiceModalOpen(true); sound.playTap(); }}
               className="btn btn-secondary touch-target"
-              style={{ padding: '0.45rem 0.85rem', fontSize: '0.82rem', borderColor: 'rgba(234, 179, 8, 0.4)' }}
+              style={{ padding: '0.4rem 0.8rem', fontSize: '0.8rem', minHeight: '36px', borderColor: 'rgba(217, 119, 6, 0.45)', whiteSpace: 'nowrap' }}
               aria-label="Call Waiter or Request Assistance"
             >
               <Bell size={14} color="var(--warning)" className="animate-bell-ring" />
@@ -785,12 +981,12 @@ export default function User() {
             </button>
           )}
 
-          {/* Quick Cart Drawer Icon for Mobile */}
+          {/* Quick Cart Drawer Icon (Desktop only since mobile has sticky bottom cart bar) */}
           {cartItemCount > 0 && (
             <button
               onClick={() => { setIsCartDrawerOpen(true); sound.playTap(); }}
-              className="btn btn-primary touch-target"
-              style={{ padding: '0.45rem 0.85rem', fontSize: '0.82rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
+              className="btn btn-primary touch-target mobile-hide"
+              style={{ padding: '0.4rem 0.8rem', fontSize: '0.82rem', minHeight: '36px', alignItems: 'center', gap: '0.35rem' }}
               aria-label="Open Cart Drawer"
             >
               <ShoppingCart size={15} />
@@ -806,29 +1002,43 @@ export default function User() {
         <div>
           {/* Active Order Quick Tracker for Mobile */}
           {tableOrders.length > 0 && (
-            <div className="glass mobile-only-order-banner" style={{ padding: '0.75rem 1rem', marginBottom: '1rem', borderLeft: '4px solid var(--accent)', justifyContent: 'space-between', alignItems: 'center', borderRadius: '12px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
-                <Clock size={16} color="var(--accent)" className="animate-pulse" />
-                <div>
-                  <div style={{ fontWeight: 800, fontSize: '0.85rem' }}>Table {tableNo} Active Order ({tableOrders.length} {tableOrders.length === 1 ? 'item' : 'items'})</div>
+            <div className="glass mobile-only-order-banner" style={{ padding: '0.7rem 0.85rem', marginBottom: '0.85rem', borderLeft: '4px solid var(--accent)', justifyContent: 'space-between', alignItems: 'center', borderRadius: '12px', flexWrap: 'wrap', gap: '0.5rem' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', minWidth: 0, flex: '1 1 160px' }}>
+                <Clock size={16} color="var(--accent)" className="animate-pulse" style={{ flexShrink: 0 }} />
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontWeight: 800, fontSize: '0.84rem' }}>Table {tableNo} Active ({tableOrders.length} {tableOrders.length === 1 ? 'order' : 'orders'})</div>
                   <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
                     {allDelivered ? 'Delivered! Ready for bill & payment.' : 'Kitchen is preparing your dishes.'}
                   </div>
                 </div>
               </div>
-              <button 
-                onClick={() => {
-                  setIsBillModalOpen(true);
-                  setIsTableClosed(true);
-                  sound.playTap();
-                }}
-                className="btn btn-secondary touch-target"
-                style={{ padding: '0.35rem 0.65rem', fontSize: '0.75rem', gap: '0.3rem' }}
-                aria-label="View bill and settlement modal"
-              >
-                <CreditCard size={14} color="var(--primary)" />
-                <span>View Bill</span>
-              </button>
+              <div style={{ display: 'flex', gap: '0.4rem', flexShrink: 0 }}>
+                <button 
+                  onClick={() => {
+                    setIsTrackerModalOpen(true);
+                    sound.playTap();
+                  }}
+                  className="btn btn-primary touch-target"
+                  style={{ padding: '0.35rem 0.65rem', fontSize: '0.74rem', gap: '0.28rem', minHeight: '34px' }}
+                  aria-label="Open live order tracker"
+                >
+                  <Clock size={13} />
+                  <span>Track Live</span>
+                </button>
+                <button 
+                  onClick={() => {
+                    setIsBillModalOpen(true);
+                    setIsTableClosed(true);
+                    sound.playTap();
+                  }}
+                  className="btn btn-secondary touch-target"
+                  style={{ padding: '0.35rem 0.65rem', fontSize: '0.74rem', gap: '0.28rem', minHeight: '34px' }}
+                  aria-label="View bill and settlement modal"
+                >
+                  <CreditCard size={13} color="var(--primary)" />
+                  <span>Bill</span>
+                </button>
+              </div>
             </div>
           )}
 
@@ -860,7 +1070,12 @@ export default function User() {
             {/* Dietary Toggle Chips */}
             <div className="dietary-chips-group" style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
               <button 
-                onClick={() => { setFilterVeg(!filterVeg); sound.playTap(); }}
+                onClick={() => { 
+                  const nextVal = !filterVeg;
+                  setFilterVeg(nextVal); 
+                  if (nextVal) setFilterNonVeg(false);
+                  sound.playTap(); 
+                }}
                 className={`dietary-chip ${filterVeg ? 'dietary-veg' : ''} touch-target`}
                 style={{ opacity: filterVeg ? 1 : 0.7, padding: '0.4rem 0.75rem', fontSize: '0.8rem' }}
                 aria-pressed={filterVeg}
@@ -868,9 +1083,27 @@ export default function User() {
                 🌱 Veg Only
               </button>
               <button 
+                onClick={() => { 
+                  const nextVal = !filterNonVeg;
+                  setFilterNonVeg(nextVal); 
+                  if (nextVal) setFilterVeg(false);
+                  sound.playTap(); 
+                }}
+                className={`dietary-chip ${filterNonVeg ? 'dietary-nonveg' : ''} touch-target`}
+                style={{ opacity: filterNonVeg ? 1 : 0.7, padding: '0.4rem 0.75rem', fontSize: '0.8rem' }}
+                aria-pressed={filterNonVeg}
+              >
+                🍗 Non-Veg Only
+              </button>
+              <button 
                 onClick={() => { setFilterSpicy(!filterSpicy); sound.playTap(); }}
-                className={`dietary-chip ${filterSpicy ? 'dietary-nonveg' : ''} touch-target`}
-                style={{ opacity: filterSpicy ? 1 : 0.7, padding: '0.4rem 0.75rem', fontSize: '0.8rem' }}
+                className={`dietary-chip ${filterSpicy ? 'dietary-spicy' : ''} touch-target`}
+                style={{ 
+                  opacity: filterSpicy ? 1 : 0.7, 
+                  padding: '0.4rem 0.75rem', 
+                  fontSize: '0.8rem',
+                  ...(filterSpicy ? { background: 'rgba(249, 115, 22, 0.15)', color: '#f97316', border: '1px solid rgba(249, 115, 22, 0.4)' } : {})
+                }}
                 aria-pressed={filterSpicy}
               >
                 🌶️ Spicy Only
@@ -883,9 +1116,9 @@ export default function User() {
               >
                 🌾 Gluten Free
               </button>
-              {(filterVeg || filterSpicy || filterGF) && (
+              {(filterVeg || filterNonVeg || filterSpicy || filterGF) && (
                 <button
-                  onClick={() => { setFilterVeg(false); setFilterSpicy(false); setFilterGF(false); sound.playTap(); }}
+                  onClick={() => { setFilterVeg(false); setFilterNonVeg(false); setFilterSpicy(false); setFilterGF(false); sound.playTap(); }}
                   style={{ background: 'none', border: 'none', color: 'var(--accent)', fontSize: '0.78rem', cursor: 'pointer', padding: '0.3rem 0.5rem', fontWeight: 600 }}
                 >
                   Reset
@@ -906,7 +1139,7 @@ export default function User() {
                   onClick={() => { setSelectedCategory(cat); sound.playTap(); }}
                   className={`category-pill touch-target ${selectedCategory === cat ? 'active' : ''}`}
                 >
-                  {cat} <span style={{ opacity: 0.85, fontSize: '0.72rem', background: selectedCategory === cat ? 'rgba(0,0,0,0.25)' : 'rgba(255,255,255,0.08)', padding: '0.1rem 0.4rem', borderRadius: '9999px' }}>{count}</span>
+                  {cat} <span style={{ opacity: 0.85, fontSize: '0.72rem', background: selectedCategory === cat ? 'rgba(255,255,255,0.22)' : 'var(--surface-badge)', padding: '0.1rem 0.4rem', borderRadius: '9999px' }}>{count}</span>
                 </button>
               );
             })}
@@ -1012,7 +1245,7 @@ export default function User() {
 
           {filteredMenu.length === 0 && (
             <div className="glass-panel" style={{ padding: '4rem 2rem', textAlign: 'center', marginTop: '2rem' }}>
-              <Filter size={48} color="var(--text-muted)" style={{ opacity: 0.4, marginBottom: '1rem' }} />
+              <Filter size={48} color="var(--text-muted)" style={{ opacity: 0.75, marginBottom: '1rem' }} />
               <h3 style={{ color: 'var(--text-muted)' }}>No food items match your filter</h3>
               <p style={{ color: 'var(--text-dim)', fontSize: '0.9rem', marginTop: '0.5rem' }}>Try searching for a different keyword or resetting filters.</p>
             </div>
@@ -1022,9 +1255,9 @@ export default function User() {
         {/* Right Sticky Column: Cart & Table Order Timeline */}
         <div id="user-order-stepper-anchor" className="user-cart-sidebar" style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
           
-          {/* Cart Card */}
+          {/* Cart Card (Desktop sidebar only; mobile uses sticky bottom cart bar + bottom-sheet drawer) */}
           {!isTableClosed && (
-            <div className="glass" style={{ padding: '1.5rem' }}>
+            <div className="glass desktop-only-cart" style={{ padding: '1.5rem' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem', borderBottom: '1px solid var(--glass-border)', paddingBottom: '0.75rem' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
                   <ShoppingCart color="var(--primary)" size={22} />
@@ -1037,34 +1270,32 @@ export default function User() {
 
               {cart.length === 0 ? (
                 <div style={{ textAlign: 'center', padding: '2.5rem 0', color: 'var(--text-muted)' }}>
-                  <ShoppingCart size={40} style={{ opacity: 0.3, marginBottom: '0.75rem' }} />
+                  <ShoppingCart size={40} color="var(--text-muted)" style={{ opacity: 0.75, marginBottom: '0.75rem' }} />
                   <p style={{ fontSize: '0.95rem' }}>Your cart is empty.</p>
                   <span style={{ fontSize: '0.8rem', color: 'var(--text-dim)' }}>Select delicious dishes from the menu!</span>
                 </div>
               ) : (
                 <>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem', marginBottom: '1.25rem', maxHeight: '300px', overflowY: 'auto' }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', marginBottom: '1.25rem', maxHeight: '300px', overflowY: 'auto' }}>
                     {cart.map(item => (
-                      <div key={item.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: 'rgba(0,0,0,0.2)', padding: '0.75rem', borderRadius: '12px' }}>
-                        <div style={{ flex: 1, paddingRight: '0.5rem' }}>
+                      <div key={item.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: 'var(--surface-subtle)', border: '1px solid var(--glass-border)', padding: '0.75rem', borderRadius: '12px' }}>
+                        <div style={{ flex: 1, paddingRight: '0.5rem', minWidth: 0 }}>
                           <h5 style={{ margin: 0, fontSize: '0.95rem' }}>{item.name}</h5>
                           <span style={{ color: 'var(--primary)', fontSize: '0.85rem', fontWeight: 700 }}>{formatPrice(item.price * item.quantity)}</span>
                         </div>
                         
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', background: 'rgba(255,255,255,0.1)', padding: '0.2rem 0.4rem', borderRadius: '8px' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.25rem', background: 'var(--bg-dark)', border: '1px solid var(--glass-border)', padding: '0.15rem 0.3rem', borderRadius: '8px' }}>
                           <button 
                             onClick={() => removeFromCart(item.id)} 
-                            className="touch-target" 
-                            style={{ background: 'none', border: 'none', color: 'white', cursor: 'pointer', padding: '0.3rem' }}
+                            style={{ background: 'none', border: 'none', color: 'var(--text-main)', cursor: 'pointer', padding: '0.3rem', display: 'flex', alignItems: 'center', justifyContent: 'center', minWidth: '28px', minHeight: '28px' }}
                             aria-label={`Decrease ${item.name} in cart`}
                           >
                             <Minus size={14} />
                           </button>
-                          <span style={{ fontWeight: 700, fontSize: '0.85rem', minWidth: '16px', textAlign: 'center' }}>{item.quantity}</span>
+                          <span style={{ fontWeight: 700, fontSize: '0.85rem', minWidth: '18px', textAlign: 'center', color: 'var(--text-main)' }}>{item.quantity}</span>
                           <button 
                             onClick={() => addToCart(item)} 
-                            className="touch-target" 
-                            style={{ background: 'none', border: 'none', color: 'white', cursor: 'pointer', padding: '0.3rem' }}
+                            style={{ background: 'none', border: 'none', color: 'var(--text-main)', cursor: 'pointer', padding: '0.3rem', display: 'flex', alignItems: 'center', justifyContent: 'center', minWidth: '28px', minHeight: '28px' }}
                             aria-label={`Increase ${item.name} in cart`}
                           >
                             <Plus size={14} />
@@ -1125,83 +1356,14 @@ export default function User() {
             </div>
           )}
 
-          {/* Table Live Orders & Status Stepper */}
+          {/* Table Live Orders & Status Stepper (Desktop sidebar; mobile uses floating side button & bottom sheet) */}
           {tableOrders.length > 0 && (
-            <div className="glass" style={{ padding: '1.5rem' }}>
+            <div className="glass desktop-only-tracker" style={{ padding: '1.5rem' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginBottom: '1.25rem', borderBottom: '1px solid var(--glass-border)', paddingBottom: '0.75rem' }}>
                 <Clock color="var(--accent)" size={22} />
                 <h3 style={{ margin: 0, fontSize: '1.3rem' }}>Live Order Tracker</h3>
               </div>
-
-              {/* List of active orders for this table */}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem', marginBottom: '1.5rem', maxHeight: '350px', overflowY: 'auto' }}>
-                {tableOrders.map(order => {
-                  let timeRemaining = null;
-                  if (order.status === 'preparing' && order.prepStartTime) {
-                    const elapsedMs = now - order.prepStartTime;
-                    const totalPrepMs = (order.totalPrepTime || 10) * 60 * 1000;
-                    const remainingMs = Math.max(0, totalPrepMs - elapsedMs);
-                    const mins = Math.floor(remainingMs / 60000);
-                    const secs = Math.floor((remainingMs % 60000) / 1000);
-                    timeRemaining = `${mins}:${secs.toString().padStart(2, '0')}`;
-                  }
-
-                  const steps = ['pending', 'preparing', 'ready', 'delivered'];
-                  const currentStepIdx = steps.indexOf(order.status);
-
-                  return (
-                    <div key={order.id} className="glass-panel" style={{ padding: '1rem' }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
-                        <span style={{ fontWeight: 800, fontSize: '0.95rem' }}>Order #{order.id.slice(-4)}</span>
-                        <span className={`badge badge-${order.status}`} style={{ textTransform: 'capitalize' }}>{order.status}</span>
-                      </div>
-
-                      <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '0.75rem' }}>
-                        {order.items.map(i => `${i.quantity}x ${i.name}`).join(', ')}
-                      </div>
-
-                      {/* Visual Stepper */}
-                      <div className="order-stepper" aria-label={`Order status: ${order.status}`}>
-                        {steps.map((st, idx) => (
-                          <div key={st} className={`step-item ${idx <= currentStepIdx ? 'completed' : ''} ${idx === currentStepIdx ? 'active' : ''}`}>
-                            <div className="step-circle">
-                              {idx < currentStepIdx ? <CheckCircle2 size={16} /> : idx + 1}
-                            </div>
-                            <span className="step-label" style={{ textTransform: 'capitalize' }}>{st}</span>
-                          </div>
-                        ))}
-                      </div>
-
-                      {timeRemaining && (
-                        <div style={{ marginTop: '0.75rem', background: 'rgba(6, 182, 212, 0.15)', padding: '0.4rem 0.75rem', borderRadius: '8px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', color: 'var(--accent)', fontSize: '0.85rem', fontWeight: 700 }}>
-                          <span>Chef Preparing Order...</span>
-                          <span style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                            <Clock size={14} /> {timeRemaining}
-                          </span>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-
-              {/* Close Table & Split Bill Drawer */}
-              {!isTableClosed ? (
-                <button 
-                  onClick={() => {
-                    sound.playTap();
-                    setIsTableClosed(true);
-                    setIsBillModalOpen(true);
-                  }}
-                  className={`btn ${allDelivered ? 'btn-danger' : 'btn-secondary'} touch-target`}
-                  style={{ width: '100%' }}
-                  aria-label="Request bill and settle payment"
-                >
-                  <CreditCard size={18} /> Request Bill & Pay ({formatPrice(tableTotalRaw)})
-                </button>
-              ) : (
-                renderBillingModule(false)
-              )}
+              {renderOrderTrackerContent(false)}
             </div>
           )}
 
@@ -1213,10 +1375,10 @@ export default function User() {
       {waiterCallEnabled && (
         <button 
           onClick={() => { setIsServiceModalOpen(true); sound.playTap(); }}
-          className="call-waiter-btn touch-target"
+          className={`call-waiter-btn touch-target ${cart.length > 0 && !isTableClosed ? 'has-cart' : ''}`}
           aria-label="Request Table Service"
         >
-          <Bell size={18} />
+          <Bell size={17} />
           <span>Call Waiter</span>
         </button>
       )}
@@ -1224,13 +1386,13 @@ export default function User() {
       {/* Floating Mobile Cart Bar */}
       {cart.length > 0 && !isTableClosed && (
         <div className="mobile-cart-float-bar">
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
-            <div style={{ background: 'var(--primary)', color: 'var(--bg-darker)', padding: '0.35rem 0.75rem', borderRadius: '10px', fontSize: '0.9rem', fontWeight: 800 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', minWidth: 0 }}>
+            <div className="cart-bar-badge">
               {cartItemCount}
             </div>
-            <div>
-              <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Cart Total</div>
-              <div style={{ fontSize: '1.05rem', fontWeight: 800 }} className="text-gradient">{formatPrice(cartTotal)}</div>
+            <div style={{ minWidth: 0 }}>
+              <div className="cart-bar-sub">{cartItemCount === 1 ? '1 Item Added' : `${cartItemCount} Items Added`}</div>
+              <div className="cart-bar-total">{formatPrice(cartTotal)}</div>
             </div>
           </div>
           <button 
@@ -1238,15 +1400,14 @@ export default function User() {
               setIsCartDrawerOpen(true);
               sound.playTap();
             }}
-            className="btn btn-primary touch-target"
-            style={{ padding: '0.45rem 1rem', fontSize: '0.875rem' }}
+            className="cart-bar-cta"
           >
-            <ShoppingCart size={16} /> View Cart ({cartItemCount})
+            <ShoppingCart size={16} /> View Cart
           </button>
         </div>
       )}
 
-      {/* Slide-over Mobile Cart Drawer */}
+      {/* Slide-over Mobile Cart Drawer / Bottom Sheet */}
       {isCartDrawerOpen && (
         <div className="drawer-backdrop" onClick={() => setIsCartDrawerOpen(false)}>
           <div 
@@ -1256,14 +1417,15 @@ export default function User() {
             aria-modal="true"
             aria-labelledby="mobile-cart-title"
           >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem', borderBottom: '1px solid var(--glass-border)', paddingBottom: '0.75rem' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
-                <ShoppingCart color="var(--primary)" size={22} />
-                <h3 id="mobile-cart-title" style={{ margin: 0, fontSize: '1.4rem' }}>Your Dining Cart</h3>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', borderBottom: '1px solid var(--glass-border)', paddingBottom: '0.75rem' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
+                <ShoppingCart color="var(--primary)" size={20} />
+                <h3 id="mobile-cart-title" style={{ margin: 0, fontSize: '1.2rem' }}>Your Cart ({cartItemCount})</h3>
               </div>
               <button 
                 onClick={() => setIsCartDrawerOpen(false)}
                 className="btn btn-secondary btn-icon"
+                style={{ minHeight: '36px', minWidth: '36px', padding: '0.4rem' }}
                 aria-label="Close cart drawer"
               >
                 <X size={18} />
@@ -1271,38 +1433,36 @@ export default function User() {
             </div>
 
             {cart.length === 0 ? (
-              <div style={{ textAlign: 'center', padding: '3rem 0', color: 'var(--text-muted)' }}>
-                <ShoppingCart size={48} style={{ opacity: 0.3, marginBottom: '1rem' }} />
+              <div style={{ textAlign: 'center', padding: '2.5rem 0', color: 'var(--text-muted)' }}>
+                <ShoppingCart size={44} color="var(--text-muted)" style={{ opacity: 0.7, marginBottom: '0.75rem' }} />
                 <h4>Your cart is empty</h4>
                 <p style={{ fontSize: '0.85rem' }}>Browse the menu and add dishes.</p>
               </div>
             ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', flex: 1 }}>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', overflowY: 'auto', flex: 1 }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem', flex: 1, minHeight: 0 }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem', overflowY: 'auto', flex: 1, maxHeight: '42dvh' }}>
                   {cart.map(item => (
-                    <div key={item.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: 'rgba(0,0,0,0.25)', padding: '0.85rem', borderRadius: '12px' }}>
-                      <div style={{ flex: 1, paddingRight: '0.5rem' }}>
-                        <h5 style={{ margin: 0, fontSize: '1rem' }}>{item.name}</h5>
-                        <span style={{ color: 'var(--primary)', fontSize: '0.9rem', fontWeight: 700 }}>{formatPrice(item.price * item.quantity)}</span>
+                    <div key={item.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: 'var(--surface-subtle)', border: '1px solid var(--glass-border)', padding: '0.75rem', borderRadius: '12px', gap: '0.5rem' }}>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <h5 style={{ margin: 0, fontSize: '0.95rem' }}>{item.name}</h5>
+                        <span style={{ color: 'var(--primary)', fontSize: '0.86rem', fontWeight: 700 }}>{formatPrice(item.price * item.quantity)}</span>
                       </div>
                       
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', background: 'rgba(255,255,255,0.1)', padding: '0.2rem 0.5rem', borderRadius: '10px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', background: 'var(--bg-dark)', border: '1px solid var(--glass-border)', padding: '0.15rem 0.3rem', borderRadius: '10px', flexShrink: 0 }}>
                         <button 
                           onClick={() => removeFromCart(item.id)} 
-                          className="touch-target" 
-                          style={{ background: 'none', border: 'none', color: 'white', cursor: 'pointer', padding: '0.4rem' }}
+                          style={{ background: 'none', border: 'none', color: 'var(--text-main)', cursor: 'pointer', padding: '0.35rem', display: 'flex', alignItems: 'center', justifyContent: 'center', minWidth: '30px', minHeight: '30px' }}
                           aria-label={`Decrease ${item.name}`}
                         >
-                          <Minus size={16} />
+                          <Minus size={15} />
                         </button>
-                        <span style={{ fontWeight: 800, fontSize: '0.95rem', minWidth: '18px', textAlign: 'center' }}>{item.quantity}</span>
+                        <span style={{ fontWeight: 800, fontSize: '0.92rem', minWidth: '20px', textAlign: 'center', color: 'var(--text-main)' }}>{item.quantity}</span>
                         <button 
                           onClick={() => addToCart(item)} 
-                          className="touch-target" 
-                          style={{ background: 'none', border: 'none', color: 'white', cursor: 'pointer', padding: '0.4rem' }}
+                          style={{ background: 'none', border: 'none', color: 'var(--text-main)', cursor: 'pointer', padding: '0.35rem', display: 'flex', alignItems: 'center', justifyContent: 'center', minWidth: '30px', minHeight: '30px' }}
                           aria-label={`Increase ${item.name}`}
                         >
-                          <Plus size={16} />
+                          <Plus size={15} />
                         </button>
                       </div>
                     </div>
@@ -1362,10 +1522,10 @@ export default function User() {
 
       {/* Call Waiter / Service Request Modal (Only shown when enabled) */}
       {waiterCallEnabled && isServiceModalOpen && (
-        <div className="drawer-backdrop" style={{ justifyContent: 'center', alignItems: 'center' }} onClick={() => setIsServiceModalOpen(false)}>
+        <div className="modal-backdrop" onClick={() => setIsServiceModalOpen(false)}>
           <div 
-            className="glass glass-modal-mobile" 
-            style={{ maxWidth: '460px', width: '90%', padding: '2rem', display: 'flex', flexDirection: 'column', gap: '1.25rem' }} 
+            className="modal-content" 
+            style={{ maxWidth: '460px', padding: '1.5rem', display: 'flex', flexDirection: 'column', gap: '1.1rem' }} 
             onClick={e => e.stopPropagation()}
             role="dialog"
             aria-modal="true"
@@ -1426,10 +1586,10 @@ export default function User() {
 
       {/* Item Detail Modal */}
       {selectedItemModal && (
-        <div className="drawer-backdrop" style={{ justifyContent: 'center', alignItems: 'center' }} onClick={() => setSelectedItemModal(null)}>
+        <div className="modal-backdrop" onClick={() => setSelectedItemModal(null)}>
           <div 
-            className="glass glass-modal-mobile" 
-            style={{ maxWidth: '500px', width: '90%', overflow: 'hidden', position: 'relative' }}
+            className="modal-content" 
+            style={{ maxWidth: '500px', overflow: 'hidden', position: 'relative', padding: 0 }}
             onClick={e => e.stopPropagation()}
             role="dialog"
             aria-modal="true"
@@ -1483,6 +1643,59 @@ export default function User() {
         </div>
       )}
 
+      {/* Floating Side Button for Live Order Tracker (Mobile / Tablet) */}
+      {tableOrders.length > 0 && (
+        <button
+          type="button"
+          onClick={() => {
+            setIsTrackerModalOpen(true);
+            sound.playTap();
+          }}
+          className="live-order-side-btn"
+          aria-label={`View live orders (${tableOrders.length})`}
+          title="View Live Order Tracker"
+        >
+          <span className="live-dot" />
+          <Clock size={15} />
+          <span className="side-btn-label">Live Order</span>
+          <span className="side-btn-count">{tableOrders.length}</span>
+        </button>
+      )}
+
+      {/* Live Order Tracker Bottom-Sheet Modal (Mobile / Tablet) */}
+      {isTrackerModalOpen && tableOrders.length > 0 && (
+        <div className="modal-backdrop" onClick={() => setIsTrackerModalOpen(false)}>
+          <div
+            className="modal-content"
+            style={{ maxWidth: '500px', padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.85rem' }}
+            onClick={e => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="live-tracker-modal-title"
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--glass-border)', paddingBottom: '0.7rem' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <Clock color="var(--accent)" size={20} className="animate-pulse" />
+                <h3 id="live-tracker-modal-title" style={{ margin: 0, fontSize: '1.2rem' }}>
+                  Live Order Tracker (Table {tableNo})
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsTrackerModalOpen(false)}
+                className="btn btn-secondary btn-icon"
+                style={{ minHeight: '36px', minWidth: '36px', padding: '0.4rem' }}
+                aria-label="Close live order tracker"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            {renderOrderTrackerContent(true)}
+          </div>
+        </div>
+      )}
+
       {/* Dedicated Luxury Dining Bill & Settlement Modal */}
       {isBillModalOpen && (
         <div className="modal-backdrop" onClick={() => setIsBillModalOpen(false)}>
@@ -1514,6 +1727,42 @@ export default function User() {
           </div>
         </div>
       )}
+
+      {/* Customer Dining Footer with Discreet Staff Portal Link */}
+      <footer style={{
+        marginTop: '3.5rem',
+        paddingTop: '1.5rem',
+        paddingBottom: '2rem',
+        borderTop: '1px solid var(--glass-border)',
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        gap: '0.5rem',
+        color: 'var(--text-muted)',
+        fontSize: '0.78rem',
+        textAlign: 'center'
+      }}>
+        <div>{paymentDetails.name || 'Restaurant Dining OS'} • Table {tableNo}</div>
+        <Link
+          to={`/r/${restaurantSlug || 'aura-dining'}/admin`}
+          style={{
+            color: 'var(--text-muted)',
+            textDecoration: 'none',
+            fontSize: '0.72rem',
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '0.3rem',
+            opacity: 0.5,
+            transition: 'opacity 0.2s',
+            marginTop: '0.25rem'
+          }}
+          onMouseEnter={e => e.currentTarget.style.opacity = '1'}
+          onMouseLeave={e => e.currentTarget.style.opacity = '0.5'}
+          title="Restaurant Manager / Staff Portal"
+        >
+          <Lock size={11} /> Staff Access
+        </Link>
+      </footer>
 
     </div>
   );
